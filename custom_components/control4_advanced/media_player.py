@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 import math
 from typing import Any
 
@@ -27,6 +28,7 @@ from .transport.events import NormalizedEvent, normalize_rest_variables
 from .transport.favorites import RoomTuneInCatalog, TuneInFavorite
 from .transport.playlists import RoomTidalCatalog, TidalPlaylist
 from .transport.sources import RoomSource
+from .transport.tidal_queue import RoomTidalQueue, tidal_queue_update
 
 
 CONTROL4_ROOT_TYPE = "control4_root"
@@ -37,6 +39,7 @@ TIDAL_ACCOUNT_TYPE = "control4_tidal_account"
 TUNEIN_ROOT_TYPE = "control4_tunein"
 TUNEIN_SOURCE_TYPE = "control4_tunein_source"
 VOLUME_CONFIRMATION_TIMEOUT = 8.0
+TIDAL_UP_NEXT_COUNT = 5
 
 
 async def async_setup_entry(
@@ -64,6 +67,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         self._mute_request_id = 0
         self._volume_confirmation_task: asyncio.Task[None] | None = None
         self._remembered_media: dict[str, Any] | None = None
+        self._tidal_queue = RoomTidalQueue()
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -91,6 +95,14 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         self.async_write_ha_state()
 
     async def _on_event(self, event: NormalizedEvent) -> None:
+        if (
+            event.source == "websocket"
+            and event.device_id in self._tidal_source_ids()
+            and (update := tidal_queue_update(event.raw)) is not None
+            and self.device_id in update.rooms
+        ):
+            self._tidal_queue = self._tidal_queue.apply(update, datetime.now(UTC))
+            self.async_write_ha_state()
         if event.device_id == self.device_id and event.authoritative:
             if self._remembered_media is not None:
                 selected_source_id = event.changes.get("selected_source_id")
@@ -144,6 +156,23 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                 "control4_media_content_id": media["content_id"],
                 "control4_media_title": media["title"],
             })
+        if (queue := self._active_tidal_queue()) is not None:
+            if queue.shuffle is not None:
+                attributes["control4_tidal_shuffle_active"] = queue.shuffle
+            if queue.current is not None:
+                attributes.update({
+                    "control4_queue_position": queue.index + 1,
+                    "control4_queue_length": len(queue.items),
+                    "control4_up_next": [
+                        {
+                            "title": item.title,
+                            "artist": item.artist,
+                            "duration": item.duration,
+                            "image": item.image_url,
+                        }
+                        for item in queue.up_next(TIDAL_UP_NEXT_COUNT)
+                    ],
+                })
         return attributes
 
     def _remember_media(
@@ -220,6 +249,42 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
 
     def _tidal_catalogs(self) -> tuple[RoomTidalCatalog, ...]:
         return self.runtime.tidal_catalogs.get(self.device_id, ())
+
+    def _tidal_source_ids(self) -> set[int]:
+        return {catalog.source_id for catalog in self._tidal_catalogs()}
+
+    def _active_tidal_queue(self) -> RoomTidalQueue | None:
+        """The TIDAL queue feedback, only while this room plays its TIDAL source."""
+        selected = self.state_data.get("selected_source_id")
+        if (
+            self.state_data.get("is_on") is not True
+            or type(selected) is not int
+            or selected not in self._tidal_source_ids()
+        ):
+            return None
+        return self._tidal_queue
+
+    @property
+    def media_duration(self) -> int | None:
+        queue = self._active_tidal_queue()
+        current = queue.current if queue is not None else None
+        return current.duration if current is not None else None
+
+    @property
+    def media_position(self) -> float | None:
+        """Estimated from the observed track start; Director reports no position."""
+        queue = self._active_tidal_queue()
+        duration = self.media_duration
+        if queue is None or queue.position is None or duration is None:
+            return None
+        return min(queue.position, float(duration))
+
+    @property
+    def media_position_updated_at(self) -> datetime | None:
+        queue = self._active_tidal_queue()
+        if queue is None or self.media_position is None:
+            return None
+        return queue.position_at
 
     def _tidal_shuffle_ready(self) -> bool:
         return any(
@@ -1012,11 +1077,12 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         if powered is not True:
             return None
         selected = self.state_data.get("selected_source_id")
-        return (
-            MediaPlayerState.PLAYING
-            if type(selected) is int and selected > 0
-            else MediaPlayerState.IDLE
-        )
+        if type(selected) is not int or selected <= 0:
+            return MediaPlayerState.IDLE
+        queue = self._active_tidal_queue()
+        if queue is not None and queue.playing is False:
+            return MediaPlayerState.PAUSED
+        return MediaPlayerState.PLAYING
 
     @property
     def volume_level(self) -> float | None:

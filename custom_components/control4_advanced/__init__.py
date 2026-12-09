@@ -231,6 +231,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                                 commands.register_tidal_playlists(
                                     catalog.protocol_id, room_id, catalog.playlists
                                 )
+        # TIDAL broadcasts its queue, transport buttons and shuffle state on
+        # the media service item; route them to the room media players.
+        for source_id in sorted({
+            catalog.source_id
+            for catalogs in tidal_catalogs.values()
+            for catalog in catalogs
+        }):
+            await transport.track_device(source_id, sync=False)
         tunein_catalogs: dict[int, tuple[RoomTuneInCatalog, ...]] = {}
         raw_favorites = entry.options.get(CONF_TUNEIN_FAVORITES, "")
         if raw_favorites:

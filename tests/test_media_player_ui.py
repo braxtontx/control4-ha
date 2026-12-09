@@ -100,6 +100,7 @@ class FakeMediaPlayerState(StrEnum):
     ON = "on"
     OFF = "off"
     PLAYING = "playing"
+    PAUSED = "paused"
     IDLE = "idle"
 
 
@@ -428,6 +429,78 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UnsupportedCommand):
             await entity.async_set_shuffle(True)
         self.assertEqual(self.runtime.tidal_shuffle, {})
+
+    async def test_tidal_queue_events_add_up_next_position_pause_and_shuffle(self):
+        def tidal_event(name, args, rooms=22, device_id=1417):
+            return NormalizedEvent(device_id, "websocket", "OnDataToUI", {},
+                                   "2026-12-09T18:52:19Z", False, {
+                "evtName": "OnDataToUI", "iddevice": device_id,
+                "data": {"EVENT": {"ROOMS": rooms, "NAME": name, "ARGS": args}},
+            })
+
+        def track(title, duration):
+            return {"title": title, "artist": "Band", "duration": duration, "image_list": [
+                {"width": 320, "height": 320,
+                 "$t": f"http://resources.tidal.com/images/{title}/320x320.jpg"}]}
+
+        def dashboard(items, queue_id):
+            return tidal_event("DashboardChanged", {"QueueId": queue_id, "Items": items})
+
+        self.runtime.tidal_catalogs[22] = (
+            RoomTidalCatalog(22, 1417, 1416, "Miki", ()),
+        )
+        self.state[22].update(is_on=True, selected_source_id=1417)
+        entity = self.media_player.Control4RoomMediaPlayer(
+            self.runtime, self.items[22]
+        )
+        self.assertIsNone(entity.media_duration)
+        self.assertNotIn("control4_up_next", entity.extra_state_attributes)
+
+        await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd", 1))
+        await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd", 2))
+        await entity._on_event(tidal_event("QueueChanged", {
+            "NowPlayingIndex": 0,
+            "List": {"item": [track("One", "3:10"), track("Two", "4:00"), track("Three", "2:00")]},
+        }))
+        self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
+        self.assertEqual(entity.media_duration, 190)
+        self.assertEqual(entity.media_position, 0.0)
+        self.assertIsNotNone(entity.media_position_updated_at)
+        attributes = entity.extra_state_attributes
+        self.assertIs(attributes["control4_tidal_shuffle_active"], True)
+        self.assertEqual(
+            (attributes["control4_queue_position"], attributes["control4_queue_length"]),
+            (1, 3),
+        )
+        self.assertEqual(attributes["control4_up_next"], [
+            {"title": "Two", "artist": "Band", "duration": 240,
+             "image": "http://resources.tidal.com/images/Two/320x320.jpg"},
+            {"title": "Three", "artist": "Band", "duration": 120,
+             "image": "http://resources.tidal.com/images/Three/320x320.jpg"},
+        ])
+
+        # Other rooms, other items and unrelated TIDAL events change nothing.
+        await entity._on_event(tidal_event("QueueChanged", {"NowPlayingIndex": 2}, rooms=23))
+        await entity._on_event(tidal_event("QueueChanged", {"NowPlayingIndex": 2}, device_id=9999))
+        await entity._on_event(tidal_event("ProgressChanged", {"offset": 0, "length": 0}))
+        self.assertEqual(entity.extra_state_attributes["control4_queue_position"], 1)
+
+        await entity._on_event(dashboard("ShuffleOff SkipRev Play SkipFwd", 2))
+        self.assertEqual(entity.state, FakeMediaPlayerState.PAUSED)
+        await entity._on_event(tidal_event("QueueChanged", {"NowPlayingIndex": 1}))
+        self.assertEqual((entity.media_duration, entity.media_position), (240, 0.0))
+        self.assertEqual(
+            [item["title"] for item in entity.extra_state_attributes["control4_up_next"]],
+            ["Three"],
+        )
+
+        # Feedback applies only while the room plays its TIDAL source.
+        self.state[22]["selected_source_id"] = 346
+        self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
+        self.assertIsNone(entity.media_duration)
+        self.assertIsNone(entity.media_position)
+        self.assertNotIn("control4_up_next", entity.extra_state_attributes)
+        self.assertNotIn("control4_tidal_shuffle_active", entity.extra_state_attributes)
 
     async def test_browse_does_not_show_empty_tidal_playlist_folder(self):
         self.runtime.media_sources[22] = (

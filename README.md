@@ -169,6 +169,17 @@ in that room (media player or TIDAL playlist select) and resets to off when
 the integration reloads. Control4 does not report the shuffle state of the
 music that is already playing.
 
+While a room plays TIDAL, the integration also reads the queue and transport
+feedback that the TIDAL driver broadcasts (read-only, no extra commands):
+
+- **Paused** state, from the driver's Play/Pause button.
+- **Track length and an estimated position.** Control4 reports no elapsed
+  time, so the position starts when a track change is observed and may drift
+  after a pause. It is unknown until the first track change after a restart.
+- `control4_up_next` (the next five tracks), `control4_queue_position`,
+  `control4_queue_length` and `control4_tidal_shuffle_active` attributes. The
+  queue list arrives when a queue loads or the Control4 app shows it.
+
 ## Multi-room groups
 
 The custom Control4 group popup is available from all packaged media cards and
