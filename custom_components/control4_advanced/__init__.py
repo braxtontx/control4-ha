@@ -65,6 +65,7 @@ class Control4Runtime:
     tunein_catalogs: dict[int, tuple[RoomTuneInCatalog, ...]] = field(default_factory=dict)
     media_session_coordinator: MediaSessionCoordinator | None = None
     media_entity_ids: dict[int, str] = field(default_factory=dict)
+    tidal_shuffle: dict[int, bool] = field(default_factory=dict)
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:

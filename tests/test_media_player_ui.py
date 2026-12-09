@@ -93,6 +93,7 @@ class FakeMediaPlayerFeature(IntFlag):
     GROUPING = 512
     BROWSE_MEDIA = 1024
     PLAY_MEDIA = 2048
+    SHUFFLE_SET = 4096
 
 
 class FakeMediaPlayerState(StrEnum):
@@ -119,6 +120,7 @@ class FakeCommands:
         self.transport_supported = {
             "SKIP_REV", "PLAY", "PAUSE", "STOP", "SKIP_FWD",
         }
+        self.tidal_shuffle_protocols = {1416}
 
     def supports_room_volume(self, device_id):
         return device_id == 22 and self.volume_supported
@@ -134,6 +136,9 @@ class FakeCommands:
 
     def supports_room_transport(self, device_id, command):
         return device_id == 22 and command in self.transport_supported
+
+    def supports_tidal_shuffle(self, protocol_id):
+        return protocol_id in self.tidal_shuffle_protocols
 
 
 class FakeSessionCoordinator:
@@ -235,7 +240,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
                                        media_coordinators={22: object()}, media_sources={},
                                        tidal_catalogs={}, tunein_catalogs={},
                                        media_session_coordinator=None,
-                                       media_entity_ids={})
+                                       media_entity_ids={}, tidal_shuffle={})
         self.entry = SimpleNamespace(runtime_data=self.runtime)
 
     async def test_room_entity_exposes_settled_rest_state_and_narrow_controls(self):
@@ -357,7 +362,9 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         await entity.async_play_media(
             playlist_item.media_content_type, playlist_item.media_content_id
         )
-        self.commands.tidal_playlist.assert_awaited_once_with(1416, 22, evening)
+        self.commands.tidal_playlist.assert_awaited_once_with(
+            1416, 22, evening, shuffle=False
+        )
         self.runtime.transport.sync_device.assert_awaited_once_with(22)
         self.assertEqual(entity.extra_state_attributes, {
             "control4_room_id": 22,
@@ -365,6 +372,62 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             "control4_media_content_id": playlist_item.media_content_id,
             "control4_media_title": "Evening Mix",
         })
+
+    async def test_tidal_shuffle_is_remembered_for_the_next_playlist(self):
+        evening = TidalPlaylist(
+            "Miki", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"
+        )
+        self.runtime.tidal_catalogs[22] = (
+            RoomTidalCatalog(22, 1417, 1416, "Miki", (evening,)),
+        )
+        entity = self.media_player.Control4RoomMediaPlayer(
+            self.runtime, self.items[22]
+        )
+        self.assertTrue(
+            entity.supported_features & FakeMediaPlayerFeature.SHUFFLE_SET
+        )
+        self.assertIs(entity.shuffle, False)
+
+        await entity.async_set_shuffle(True)
+        self.assertIs(entity.shuffle, True)
+        self.assertEqual(self.runtime.tidal_shuffle, {22: True})
+        self.commands.tidal_playlist.assert_not_awaited()
+        with self.assertRaises(UnsupportedCommand):
+            await entity.async_set_shuffle("on")
+
+        await entity.async_play_media(
+            FakeMediaType.PLAYLIST,
+            "control4_advanced:tidal:22:playlist:1417:"
+            "01234567-89ab-cdef-0123-456789abcdef",
+        )
+        self.commands.tidal_playlist.assert_awaited_once_with(
+            1416, 22, evening, shuffle=True
+        )
+
+    async def test_tidal_shuffle_needs_playlists_and_advertised_on(self):
+        evening = TidalPlaylist(
+            "Miki", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"
+        )
+        entity = self.media_player.Control4RoomMediaPlayer(
+            self.runtime, self.items[22]
+        )
+        self.runtime.tidal_catalogs[22] = (
+            RoomTidalCatalog(22, 1417, 1416, "Miki", ()),
+        )
+        self.assertFalse(
+            entity.supported_features & FakeMediaPlayerFeature.SHUFFLE_SET
+        )
+        self.runtime.tidal_catalogs[22] = (
+            RoomTidalCatalog(22, 1417, 1416, "Miki", (evening,)),
+        )
+        self.commands.tidal_shuffle_protocols = set()
+        self.assertFalse(
+            entity.supported_features & FakeMediaPlayerFeature.SHUFFLE_SET
+        )
+        self.assertIsNone(entity.shuffle)
+        with self.assertRaises(UnsupportedCommand):
+            await entity.async_set_shuffle(True)
+        self.assertEqual(self.runtime.tidal_shuffle, {})
 
     async def test_browse_does_not_show_empty_tidal_playlist_folder(self):
         self.runtime.media_sources[22] = (

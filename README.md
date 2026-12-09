@@ -163,6 +163,12 @@ TuneIn source name | Favorite name | Station/id
 
 Items appear only in rooms where the matching source is available.
 
+When the TIDAL driver advertises shuffle, each room's media player offers
+**Shuffle**. It applies to the next TIDAL playlist started from Home Assistant
+in that room (media player or TIDAL playlist select) and resets to off when
+the integration reloads. Control4 does not report the shuffle state of the
+music that is already playing.
+
 ## Multi-room groups
 
 The custom Control4 group popup is available from all packaged media cards and

@@ -296,6 +296,19 @@ class DeviceCommandClient:
             and any(str(item).casefold() == "off" for item in shuffle_items)
         )
 
+    def _tidal_shuffle_value(self, protocol_id: int, shuffle: bool) -> str | None:
+        """Return Director's own Off/On spelling, or None when it is not advertised."""
+        if not self.supports_tidal_playlist(protocol_id):
+            return None
+        specs = self._metadata[protocol_id]["SelectPlaylist"]["params"]
+        items = next(spec for spec in specs if spec.get("name") == "Shuffle")["items"]
+        wanted = "on" if shuffle else "off"
+        return next((str(item) for item in items if str(item).casefold() == wanted), None)
+
+    def supports_tidal_shuffle(self, protocol_id: int) -> bool:
+        """TIDAL playlists can start shuffled only when Director advertises On."""
+        return self._tidal_shuffle_value(protocol_id, True) is not None
+
     def supports_tunein_favorite(self, protocol_id: int) -> bool:
         """Require the exact TuneIn programming command shape seen on Director."""
         record = self._metadata.get(protocol_id, {}).get("Play Item")
@@ -499,16 +512,25 @@ class DeviceCommandClient:
         )
 
     async def tidal_playlist(
-        self, protocol_id: int, room_id: int, playlist: TidalPlaylist
+        self,
+        protocol_id: int,
+        room_id: int,
+        playlist: TidalPlaylist,
+        shuffle: bool = False,
     ) -> Any:
-        """Start one configured TIDAL playlist in one validated room, unshuffled."""
+        """Start one configured TIDAL playlist in one validated room, unshuffled by default."""
         if not isinstance(playlist, TidalPlaylist):
             raise UnsupportedCommand("playlist must be a parsed TIDAL playlist")
+        if type(shuffle) is not bool:
+            raise UnsupportedCommand("TIDAL shuffle must be true or false")
         if not self.supports_tidal_playlist(protocol_id):
             raise UnsupportedCommand("Director did not advertise a compatible TIDAL command")
         allowed = self._tidal_playlists.get(protocol_id, {}).get(room_id, frozenset())
         if playlist.playlist_id not in allowed:
             raise UnsupportedCommand("playlist is not configured for this TIDAL room source")
+        shuffle_value = self._tidal_shuffle_value(protocol_id, shuffle)
+        if shuffle_value is None:
+            raise UnsupportedCommand("Director did not advertise TIDAL shuffle")
         return await self.rest.post_json(
             f"/api/v1/items/{protocol_id}/commands",
             {
@@ -516,7 +538,7 @@ class DeviceCommandClient:
                 "params": {
                     "Playlist": playlist.playlist_id,
                     "Room": str(room_id),
-                    "Shuffle": "Off",
+                    "Shuffle": shuffle_value,
                 },
             },
         )

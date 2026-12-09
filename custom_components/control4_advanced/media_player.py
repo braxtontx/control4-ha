@@ -179,6 +179,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                     features |= feature
         if self._grouping_ready():
             features |= MediaPlayerEntityFeature.GROUPING
+        if self._tidal_shuffle_ready():
+            features |= MediaPlayerEntityFeature.SHUFFLE_SET
         if (
             self._playable_sources()
             or self._tidal_catalogs()
@@ -218,6 +220,29 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
 
     def _tidal_catalogs(self) -> tuple[RoomTidalCatalog, ...]:
         return self.runtime.tidal_catalogs.get(self.device_id, ())
+
+    def _tidal_shuffle_ready(self) -> bool:
+        return any(
+            catalog.playlists
+            and self.runtime.commands.supports_tidal_shuffle(catalog.protocol_id)
+            for catalog in self._tidal_catalogs()
+        )
+
+    @property
+    def shuffle(self) -> bool | None:
+        """The room's choice for the next TIDAL playlist; Control4 reports no live shuffle state."""
+        if not self._tidal_shuffle_ready():
+            return None
+        return self.runtime.tidal_shuffle.get(self.device_id, False)
+
+    async def async_set_shuffle(self, shuffle: bool) -> None:
+        """Remember whether TIDAL playlists started in this room begin shuffled."""
+        if type(shuffle) is not bool:
+            raise UnsupportedCommand("TIDAL shuffle must be true or false")
+        if not self._tidal_shuffle_ready():
+            raise UnsupportedCommand("TIDAL shuffle is not advertised for this room")
+        self.runtime.tidal_shuffle[self.device_id] = shuffle
+        self.async_write_ha_state()
 
     def _tidal_root_id(self) -> str:
         return f"control4_advanced:tidal:{self.device_id}"
@@ -551,7 +576,10 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             raise UnsupportedCommand("TIDAL playlist is not configured for this room")
         catalog, playlist = resolved
         await self.runtime.commands.tidal_playlist(
-            catalog.protocol_id, self.device_id, playlist
+            catalog.protocol_id,
+            self.device_id,
+            playlist,
+            shuffle=self.runtime.tidal_shuffle.get(self.device_id, False),
         )
         await self._confirm_media_source(catalog.source_id)
         self._remember_media(

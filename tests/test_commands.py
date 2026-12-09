@@ -30,6 +30,15 @@ class FakeRest:
                     {"name": "Shuffle", "type": "LIST", "items": ["Off", "On"]},
                 ],
             }]
+        if device_id == 95:
+            return [{
+                "command": "SelectPlaylist", "deviceId": 95, "params": [
+                    {"name": "Playlist", "type": "CUSTOM_SELECT:SelectPlaylistName", "search": ""},
+                    {"name": "Room", "type": "DEVICE_SELECTOR",
+                     "items": ["roomdevice.c4i"], "multiselect": True},
+                    {"name": "Shuffle", "type": "LIST", "items": ["Off"]},
+                ],
+            }]
         if device_id == 22:
             return [
                 {"command": "ROOM_OFF", "deviceId": 22, "params": []},
@@ -153,7 +162,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.rest = FakeRest()
         self.commands = DeviceCommandClient(self.rest)
         await self.commands.refresh([
-            22, 91, 93, 2726, 2646, 2811, 579, 431, 404, 3403,
+            22, 91, 93, 95, 2726, 2646, 2811, 579, 431, 404, 3403,
         ])
 
     async def test_room_volume_and_mute_use_advertised_commands(self) -> None:
@@ -345,6 +354,44 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                 ),
             )
         self.assertFalse(self.rest.sent)
+
+    async def test_tidal_playlist_can_start_shuffled_when_on_is_advertised(self) -> None:
+        playlist = TidalPlaylist(
+            "TIDAL", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"
+        )
+        self.assertTrue(self.commands.supports_tidal_shuffle(93))
+        self.commands.register_tidal_playlists(93, 22, (playlist,))
+        await self.commands.tidal_playlist(93, 22, playlist, shuffle=True)
+        self.assertEqual(self.rest.sent, [
+            ("/api/v1/items/93/commands", {
+                "command": "SelectPlaylist",
+                "params": {
+                    "Playlist": "01234567-89ab-cdef-0123-456789abcdef",
+                    "Room": "22",
+                    "Shuffle": "On",
+                },
+            }),
+        ])
+
+        self.rest.sent.clear()
+        for invalid in ("On", 1, None):
+            with self.assertRaises(UnsupportedCommand):
+                await self.commands.tidal_playlist(93, 22, playlist, shuffle=invalid)
+        self.assertFalse(self.rest.sent)
+
+    async def test_tidal_shuffle_requires_advertised_on(self) -> None:
+        playlist = TidalPlaylist(
+            "TIDAL", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"
+        )
+        self.assertTrue(self.commands.supports_tidal_playlist(95))
+        self.assertFalse(self.commands.supports_tidal_shuffle(95))
+        self.assertFalse(self.commands.supports_tidal_shuffle(91))
+        self.commands.register_tidal_playlists(95, 22, (playlist,))
+        with self.assertRaises(UnsupportedCommand):
+            await self.commands.tidal_playlist(95, 22, playlist, shuffle=True)
+        self.assertFalse(self.rest.sent)
+        await self.commands.tidal_playlist(95, 22, playlist)
+        self.assertEqual(self.rest.sent[0][1]["params"]["Shuffle"], "Off")
 
     async def test_tunein_favorite_is_allowlisted_for_room(self) -> None:
         favorite = TuneInFavorite(
