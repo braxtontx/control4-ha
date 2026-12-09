@@ -255,12 +255,10 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
 
     def _active_tidal_queue(self) -> RoomTidalQueue | None:
         """The TIDAL queue feedback, only while this room plays its TIDAL source."""
-        selected = self.state_data.get("selected_source_id")
-        if (
-            self.state_data.get("is_on") is not True
-            or type(selected) is not int
-            or selected not in self._tidal_source_ids()
-        ):
+        # Rooms playing TIDAL usually select Control4's Digital Media route;
+        # the display source resolves it to the source that is really playing.
+        source = self._display_source() if self._room_is_on() else None
+        if source is None or source.device_id not in self._tidal_source_ids():
             return None
         return self._tidal_queue
 

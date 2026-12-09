@@ -446,6 +446,16 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         def dashboard(items, queue_id):
             return tidal_event("DashboardChanged", {"QueueId": queue_id, "Items": items})
 
+        self.items[100002] = {
+            "id": 100002, "name": "Digital Media", "proxy": "control4_digitalaudio",
+            "filename": "control4_digitalaudio.c4i", "typeName": "device",
+        }
+        self.runtime.media_sources[22] = (
+            RoomSource(346, "watch", "Plex", "VIDEO_SELECTION", "Watch: Plex"),
+            RoomSource(1417, "listen", "Miki", "AUDIO_SELECTION", "Listen: Miki"),
+            RoomSource(100002, "listen", "Digital Media", "DIGITAL_AUDIO_CLIENT",
+                       "Listen: Digital Media"),
+        )
         self.runtime.tidal_catalogs[22] = (
             RoomTidalCatalog(22, 1417, 1416, "Miki", ()),
         )
@@ -494,8 +504,16 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             ["Three"],
         )
 
+        # TIDAL usually plays through Control4's Digital Media route.
+        self.state[22].update(selected_source_id=100002, playing_audio_source_id=1417)
+        self.assertEqual(entity.state, FakeMediaPlayerState.PAUSED)
+        self.assertEqual(entity.media_duration, 240)
+        self.state[22]["playing_audio_source_id"] = 623
+        self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
+        self.assertIsNone(entity.media_duration)
+
         # Feedback applies only while the room plays its TIDAL source.
-        self.state[22]["selected_source_id"] = 346
+        self.state[22].update(selected_source_id=346, playing_audio_source_id=0)
         self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
         self.assertIsNone(entity.media_duration)
         self.assertIsNone(entity.media_position)
