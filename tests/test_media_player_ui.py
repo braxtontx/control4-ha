@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from enum import IntFlag, StrEnum
 import importlib
 import sys
@@ -241,7 +242,8 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
                                        media_coordinators={22: object()}, media_sources={},
                                        tidal_catalogs={}, tunein_catalogs={},
                                        media_session_coordinator=None,
-                                       media_entity_ids={}, tidal_shuffle={})
+                                       media_entity_ids={}, tidal_shuffle={},
+                                       tidal_queues={})
         self.entry = SimpleNamespace(runtime_data=self.runtime)
 
     async def test_room_entity_exposes_settled_rest_state_and_narrow_controls(self):
@@ -503,6 +505,40 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             [item["title"] for item in entity.extra_state_attributes["control4_up_next"]],
             ["Three"],
         )
+
+        # A room joining the group hears only the index under a new queue ID;
+        # it shows the list of the room that started the queue.
+        self.items[23] = {"id": 23, "name": "Garage", "proxy": "roomdevice",
+                          "typeName": "room", "roomName": "Garage"}
+        self.state[23] = {"is_on": True, "selected_source_id": 1417}
+        self.runtime.media_sources[23] = self.runtime.media_sources[22]
+        self.runtime.tidal_catalogs[23] = (RoomTidalCatalog(23, 1417, 1416, "Miki", ()),)
+        garage = self.media_player.Control4RoomMediaPlayer(self.runtime, self.items[23])
+        for joined in (
+            dashboard("ShuffleOff SkipRev Play SkipFwd", 3),
+            tidal_event("QueueChanged", {"NowPlayingIndex": 1}),
+        ):
+            joined.raw["data"]["EVENT"]["ROOMS"] = "22,23"
+            await garage._on_event(joined)
+            await entity._on_event(joined)
+        self.assertEqual((garage.state, garage.media_duration), (FakeMediaPlayerState.PAUSED, 240))
+        self.assertEqual(garage.extra_state_attributes["control4_queue_position"], 2)
+        self.assertEqual(entity.extra_state_attributes["control4_queue_position"], 2)
+        self.assertEqual(
+            (garage.media_position, garage.media_position_updated_at),
+            (entity.media_position, entity.media_position_updated_at),
+        )
+
+        # If the first room leaves, the joined room follows its own index.
+        await garage._on_event(tidal_event("QueueChanged", {"NowPlayingIndex": 2}, rooms=23))
+        self.assertEqual(entity.extra_state_attributes["control4_queue_position"], 2)
+        self.assertEqual(garage.extra_state_attributes["control4_queue_position"], 3)
+        self.assertEqual((garage.media_duration, garage.media_position), (120, 0.0))
+        self.assertEqual(garage.extra_state_attributes["control4_up_next"], [])
+
+        # A different queue ID shares nothing.
+        self.runtime.tidal_queues[22] = replace(self.runtime.tidal_queues[22], queue_id=4)
+        self.assertIsNone(garage.media_duration)
 
         # TIDAL usually plays through Control4's Digital Media route.
         self.state[22].update(selected_source_id=100002, playing_audio_source_id=1417)

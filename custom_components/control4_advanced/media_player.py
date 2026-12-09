@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 import math
 from typing import Any
@@ -102,6 +103,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             and self.device_id in update.rooms
         ):
             self._tidal_queue = self._tidal_queue.apply(update, datetime.now(UTC))
+            self.runtime.tidal_queues[self.device_id] = self._tidal_queue
             self.async_write_ha_state()
         if event.device_id == self.device_id and event.authoritative:
             if self._remembered_media is not None:
@@ -260,7 +262,31 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         source = self._display_source() if self._room_is_on() else None
         if source is None or source.device_id not in self._tidal_source_ids():
             return None
-        return self._tidal_queue
+        queue = self._tidal_queue
+        if queue.current is None and queue.queue_id is not None and queue.index is not None:
+            # A room joining a group hears only the index; the track list went
+            # to the room that started the queue, which reports the same ID.
+            # Borrow only the list (and the position while on the same track),
+            # so this room keeps following its own index if that room leaves.
+            shared = next(
+                (
+                    other
+                    for room_id, other in self.runtime.tidal_queues.items()
+                    if room_id != self.device_id
+                    and other.queue_id == queue.queue_id
+                    and queue.index < len(other.items)
+                ),
+                None,
+            )
+            if shared is not None:
+                same_track = queue.position is None and shared.index == queue.index
+                queue = replace(
+                    queue,
+                    items=shared.items,
+                    position=shared.position if same_track else queue.position,
+                    position_at=shared.position_at if same_track else queue.position_at,
+                )
+        return queue
 
     @property
     def media_duration(self) -> int | None:

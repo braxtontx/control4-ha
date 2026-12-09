@@ -45,6 +45,7 @@ from .transport import (
 from .transport.auth import AuthenticationError, AuthenticationTransportError
 from .transport.rest import DirectorRestError
 from .transport.sources import RoomSource
+from .transport.tidal_queue import RoomTidalQueue
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -66,6 +67,7 @@ class Control4Runtime:
     media_session_coordinator: MediaSessionCoordinator | None = None
     media_entity_ids: dict[int, str] = field(default_factory=dict)
     tidal_shuffle: dict[int, bool] = field(default_factory=dict)
+    tidal_queues: dict[int, RoomTidalQueue] = field(default_factory=dict)
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
