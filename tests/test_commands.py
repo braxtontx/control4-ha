@@ -355,6 +355,31 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertFalse(self.rest.sent)
 
+    async def test_tidal_queue_select_sends_the_navigator_action(self) -> None:
+        await self.commands.tidal_queue_select(216, 10, 445)
+        await self.commands.tidal_queue_select(216, 10, 446)
+        self.assertEqual(self.rest.sent, [
+            ("/api/v1/items/216/commands", {
+                "async": True,
+                "command": "QueueSelect",
+                "tParams": {
+                    "ROOMID": 10,
+                    "NAVID": "control4_advanced",
+                    "SEQ": seq,
+                    "LOCALE": "en-US",
+                    "ARGS": f'<args><arg name="idInQ">{entry}</arg></args>',
+                },
+            })
+            for seq, entry in ((1, 445), (2, 446))
+        ])
+
+        self.rest.sent.clear()
+        for args in ((216, 10, 0), (216, 10, "445"), (216, 0, 445), (True, 10, 445),
+                     (216, 10, 2147483648)):
+            with self.assertRaises(UnsupportedCommand):
+                await self.commands.tidal_queue_select(*args)
+        self.assertFalse(self.rest.sent)
+
     async def test_tidal_playlist_can_start_shuffled_when_on_is_advertised(self) -> None:
         playlist = TidalPlaylist(
             "TIDAL", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"

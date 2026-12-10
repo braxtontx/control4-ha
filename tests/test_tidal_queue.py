@@ -67,6 +67,12 @@ class TidalQueueEventTests(unittest.TestCase):
                            "http://resources.tidal.com/images/abcd/320x320.jpg"),
         ))
 
+    def test_queue_entry_ids_are_kept_when_valid(self) -> None:
+        items = [dict(track("A", "3:00"), idInQ=725), dict(track("B", "3:00"), idInQ="726"),
+                 dict(track("C", "3:00"), idInQ=0), dict(track("D", "3:00"), idInQ=True)]
+        update = tidal_queue_update(queue(0, items))
+        self.assertEqual([item.entry_id for item in update.items], [725, None, None, None])
+
     def test_index_only_queue_event_keeps_the_list_unknown(self) -> None:
         update = tidal_queue_update(queue(9))
         self.assertEqual(update.index, 9)

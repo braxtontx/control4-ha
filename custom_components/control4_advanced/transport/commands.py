@@ -48,6 +48,11 @@ _ROOM_REMOTE_HOLD_COMMANDS = frozenset({
 })
 
 
+# The Navigator identity sent with TIDAL queue actions. Director passes NAVID
+# and SEQ through to the media service, which replies to that identity only.
+TIDAL_QUEUE_NAVIGATOR_ID = "control4_advanced"
+
+
 class UnsupportedCommand(ValueError):
     """Director metadata does not support the requested command or value."""
 
@@ -62,6 +67,7 @@ class DeviceCommandClient:
         self._digital_media_id: int | None = None
         self._grouping_room_ids: frozenset[int] = frozenset()
         self._lighting_scene_ids: dict[int, frozenset[int]] = {}
+        self._tidal_queue_sequence = 0
 
     def register_media_grouping(
         self, digital_media_id: int, room_ids: Iterable[int]
@@ -539,6 +545,36 @@ class DeviceCommandClient:
                     "Playlist": playlist.playlist_id,
                     "Room": str(room_id),
                     "Shuffle": shuffle_value,
+                },
+            },
+        )
+
+    async def tidal_queue_select(
+        self, source_id: int, room_id: int, entry_id: int
+    ) -> Any:
+        """Jump one room's TIDAL queue to one entry, as Navigator's QueueSelect does.
+
+        Observed 2026-12-10: the media service answered with empty data and
+        broadcast QueueChanged with the new index to the room. Callers must
+        pass an entry ID from the room's current queue.
+        """
+        for name, value in (
+            ("source", source_id), ("room", room_id), ("queue entry", entry_id)
+        ):
+            if type(value) is not int or not 0 < value <= 2147483647:
+                raise UnsupportedCommand(f"TIDAL {name} ID must be a positive integer")
+        self._tidal_queue_sequence = self._tidal_queue_sequence % 1000000 + 1
+        return await self.rest.post_json(
+            f"/api/v1/items/{source_id}/commands",
+            {
+                "async": True,
+                "command": "QueueSelect",
+                "tParams": {
+                    "ROOMID": room_id,
+                    "NAVID": TIDAL_QUEUE_NAVIGATOR_ID,
+                    "SEQ": self._tidal_queue_sequence,
+                    "LOCALE": "en-US",
+                    "ARGS": f'<args><arg name="idInQ">{entry_id}</arg></args>',
                 },
             },
         )

@@ -39,6 +39,7 @@ TIDAL_ROOT_TYPE = "control4_tidal"
 TIDAL_ACCOUNT_TYPE = "control4_tidal_account"
 TUNEIN_ROOT_TYPE = "control4_tunein"
 TUNEIN_SOURCE_TYPE = "control4_tunein_source"
+TIDAL_QUEUE_ITEM_TYPE = "control4_tidal_queue_item"
 VOLUME_CONFIRMATION_TIMEOUT = 8.0
 TIDAL_UP_NEXT_COUNT = 50
 
@@ -175,6 +176,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                             "artist": item.artist,
                             "duration": item.duration,
                             "image": item.image_url,
+                            "entry_id": item.entry_id,
                         }
                         for item in queue.up_next(TIDAL_UP_NEXT_COUNT)
                     ],
@@ -640,6 +642,9 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         """Select an allowlisted source or start a configured TIDAL playlist."""
         if not isinstance(media_id, str):
             raise UnsupportedCommand("Control4 media ID must be text")
+        if media_type == TIDAL_QUEUE_ITEM_TYPE:
+            await self._async_play_tidal_queue_item(media_id)
+            return
         if media_type == SOURCE_TYPE:
             source = self._source_for_media_id(media_id)
             if source is None:
@@ -677,6 +682,26 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         await self._confirm_media_source(catalog.source_id)
         self._remember_media(
             media_type, media_id, playlist.name, catalog.source_id
+        )
+
+    async def _async_play_tidal_queue_item(self, media_id: str) -> None:
+        """Jump to one entry of the TIDAL queue this room is playing now."""
+        queue = self._active_tidal_queue()
+        source = self._display_source()
+        entry_id = (
+            int(media_id)
+            if media_id.isdecimal() and len(media_id) <= 10
+            else None
+        )
+        if (
+            queue is None
+            or source is None
+            or entry_id is None
+            or not any(item.entry_id == entry_id for item in queue.items)
+        ):
+            raise UnsupportedCommand("track is not in this room's TIDAL queue")
+        await self.runtime.commands.tidal_queue_select(
+            source.device_id, self.device_id, entry_id
         )
 
     def _grouping_ready(self) -> bool:

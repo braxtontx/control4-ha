@@ -116,6 +116,7 @@ class FakeCommands:
         self.room_transport = AsyncMock()
         self.add_rooms_to_session = AsyncMock()
         self.tidal_playlist = AsyncMock()
+        self.tidal_queue_select = AsyncMock()
         self.tunein_favorite = AsyncMock()
         self.source_supported = True
         self.off_supported = True
@@ -440,10 +441,13 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
                 "data": {"EVENT": {"ROOMS": rooms, "NAME": name, "ARGS": args}},
             })
 
-        def track(title, duration):
-            return {"title": title, "artist": "Band", "duration": duration, "image_list": [
+        def track(title, duration, entry_id=None):
+            item = {"title": title, "artist": "Band", "duration": duration, "image_list": [
                 {"width": 320, "height": 320,
                  "$t": f"http://resources.tidal.com/images/{title}/320x320.jpg"}]}
+            if entry_id is not None:
+                item["idInQ"] = entry_id
+            return item
 
         def dashboard(items, queue_id):
             return tidal_event("DashboardChanged", {"QueueId": queue_id, "Items": items})
@@ -472,7 +476,8 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd", 2))
         await entity._on_event(tidal_event("QueueChanged", {
             "NowPlayingIndex": 0,
-            "List": {"item": [track("One", "3:10"), track("Two", "4:00"), track("Three", "2:00")]},
+            "List": {"item": [track("One", "3:10", 11), track("Two", "4:00", 12),
+                              track("Three", "2:00", 13)]},
         }))
         self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
         self.assertEqual(entity.media_duration, 190)
@@ -486,10 +491,20 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(attributes["control4_up_next"], [
             {"title": "Two", "artist": "Band", "duration": 240,
-             "image": "http://resources.tidal.com/images/Two/320x320.jpg"},
+             "image": "http://resources.tidal.com/images/Two/320x320.jpg", "entry_id": 12},
             {"title": "Three", "artist": "Band", "duration": 120,
-             "image": "http://resources.tidal.com/images/Three/320x320.jpg"},
+             "image": "http://resources.tidal.com/images/Three/320x320.jpg", "entry_id": 13},
         ])
+
+        # Playing a queued track jumps to its queue entry (observed 2026-12-10);
+        # only entries of the room's current TIDAL queue are accepted.
+        queue_item = self.media_player.TIDAL_QUEUE_ITEM_TYPE
+        await entity.async_play_media(queue_item, "13")
+        self.commands.tidal_queue_select.assert_awaited_once_with(1417, 22, 13)
+        for media_id in ("14", "x", "-13", "13.0", ""):
+            with self.assertRaises(UnsupportedCommand):
+                await entity.async_play_media(queue_item, media_id)
+        self.commands.tidal_queue_select.assert_awaited_once()
 
         # Other rooms, other items and unrelated TIDAL events change nothing.
         await entity._on_event(tidal_event("QueueChanged", {"NowPlayingIndex": 2}, rooms=23))
@@ -583,6 +598,8 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
 
         # Feedback applies only while the room plays its TIDAL source.
         self.state[22].update(selected_source_id=346, playing_audio_source_id=0)
+        with self.assertRaises(UnsupportedCommand):
+            await entity.async_play_media(self.media_player.TIDAL_QUEUE_ITEM_TYPE, "13")
         self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
         self.assertIsNone(entity.media_duration)
         self.assertIsNone(entity.media_position)
