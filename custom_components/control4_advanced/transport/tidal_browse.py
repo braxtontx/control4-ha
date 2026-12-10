@@ -13,6 +13,10 @@ subscriber receives. Observed on an EA-3 (2026-12-10):
   artwork; links have ``isLink`` and the ``SelectItem`` default action.
 * The app's tabs: Library, TIDAL Masters, What's New, Rising, Discovery,
   Playlists and Genres (plus Settings, which is not browsed here).
+* Search: the app asked ``Browse`` with only ``id`` ``search/<filter>``,
+  ``filter`` and ``search`` (echoed in the track results' header); the same
+  three args returned 225 tracks for "Big Head Todd" (2026-12-10 16:28).
+  The artists/albums/playlists filters follow the app's result groups.
 
 Albums and playlists are played with the driver's own SelectAlbum and
 SelectPlaylist programming commands. Tracks are listed but cannot be played:
@@ -56,6 +60,14 @@ TIDAL_BROWSE_LINK_SCREENS = {
 TIDAL_BROWSE_PLAYABLE_TYPES = frozenset({"playlist", "album"})
 # Shown for reference only.
 TIDAL_BROWSE_TRACK_TYPE = "track"
+# Search filter and label, in the app's result order.
+TIDAL_SEARCH_FILTERS: tuple[tuple[str, str], ...] = (
+    ("artists", "Artists"),
+    ("albums", "Albums"),
+    ("playlists", "Playlists"),
+    ("tracks", "Songs"),
+)
+MAX_TIDAL_SEARCH_LENGTH = 60
 TIDAL_BROWSE_TIMEOUT = 10.0
 MAX_TIDAL_BROWSE_ITEMS = 500
 MAX_TIDAL_BROWSE_DEPTH = 12
@@ -99,6 +111,23 @@ def valid_tidal_browse_id(item_type: str, item_id: Any) -> str | None:
     return None
 
 
+def valid_tidal_search(words: Any) -> str | None:
+    """Return trimmed search words that fit one request, otherwise None."""
+    if not isinstance(words, str):
+        return None
+    words = " ".join(words.split())
+    if not 0 < len(words) <= MAX_TIDAL_SEARCH_LENGTH or not words.isprintable():
+        return None
+    return words
+
+
+def _browse_title(value: Any) -> str | None:
+    # Titles such as "2099" arrive as JSON numbers.
+    if type(value) is int:
+        value = str(value)
+    return _media_text(value)
+
+
 def tidal_browse_items(data: Any) -> tuple[TidalBrowseItem, ...] | None:
     """Parse a Browse reply's list; None when the reply carries no list."""
     if not isinstance(data, Mapping) or not isinstance(data.get("List"), Mapping):
@@ -112,7 +141,7 @@ def tidal_browse_items(data: Any) -> tuple[TidalBrowseItem, ...] | None:
     for item in items[:MAX_TIDAL_BROWSE_ITEMS]:
         if not isinstance(item, Mapping):
             continue
-        title = _media_text(item.get("title"))
+        title = _browse_title(item.get("title"))
         item_type = item.get("itemType")
         if title is None or not isinstance(item_type, str):
             continue
@@ -195,12 +224,37 @@ class TidalBrowser:
             screen = TIDAL_BROWSE_LINK_SCREENS[item_type]
             args += [("id", item_id), ("itemType", item_type)]
         args += [("screenId", screen), ("tabId", tab), ("screenDepth", str(depth))]
+        return await self._request(source_id, room_id, tuple(args), timeout)
 
+    async def search(
+        self,
+        source_id: int,
+        room_id: int,
+        search_filter: str,
+        words: str,
+        *,
+        timeout: float = TIDAL_BROWSE_TIMEOUT,
+    ) -> tuple[TidalBrowseItem, ...]:
+        """Return the first page of one search result group."""
+        if search_filter not in {name for name, _ in TIDAL_SEARCH_FILTERS}:
+            raise ValueError("TIDAL search filter is not supported")
+        if valid_tidal_search(words) != words:
+            raise ValueError("TIDAL search words are not valid")
+        args = (("id", f"search/{search_filter}"), ("filter", search_filter), ("search", words))
+        return await self._request(source_id, room_id, args, timeout)
+
+    async def _request(
+        self,
+        source_id: int,
+        room_id: int,
+        args: tuple[tuple[str, str], ...],
+        timeout: float,
+    ) -> tuple[TidalBrowseItem, ...]:
         sequence = self._commands.next_tidal_sequence()
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[sequence] = future
         try:
-            await self._commands.tidal_browse(source_id, room_id, sequence, tuple(args))
+            await self._commands.tidal_browse(source_id, room_id, sequence, args)
             data = await asyncio.wait_for(future, timeout)
         finally:
             self._pending.pop(sequence, None)

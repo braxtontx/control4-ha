@@ -17,6 +17,8 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    SearchMedia,
+    SearchMediaQuery,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -35,9 +37,11 @@ from .transport.tidal_browse import (
     TIDAL_BROWSE_LINK_SCREENS,
     TIDAL_BROWSE_TABS,
     TIDAL_BROWSE_TRACK_TYPE,
+    TIDAL_SEARCH_FILTERS,
     TidalBrowseItem,
     TidalBrowser,
     valid_tidal_browse_id,
+    valid_tidal_search,
 )
 from .transport.sources import RoomSource
 from .transport.tidal_queue import RoomTidalQueue, tidal_queue_update
@@ -286,6 +290,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                 MediaPlayerEntityFeature.BROWSE_MEDIA
                 | MediaPlayerEntityFeature.PLAY_MEDIA
             )
+        if self._tidal_browser() is not None and self._tidal_catalogs():
+            features |= MediaPlayerEntityFeature.SEARCH_MEDIA
         return features
 
     def _browser_root_id(self) -> str:
@@ -459,6 +465,107 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         ):
             return None
         return catalog, tab, int(depth), item_type, item_id
+
+    def _tidal_search_id(
+        self, catalog: RoomTidalCatalog, search_filter: str = "", words: str = ""
+    ) -> str:
+        if not search_filter:
+            return f"{self._tidal_root_id()}:search:{catalog.source_id}"
+        return (
+            f"{self._tidal_root_id()}:search:{catalog.source_id}:{search_filter}:"
+            f"{quote(words, safe='')}"
+        )
+
+    def _parse_tidal_search_id(
+        self, media_id: str
+    ) -> tuple[RoomTidalCatalog, str | None, str | None] | None:
+        """Resolve a search ID to (catalog, filter, words); no filter is the Search folder."""
+        prefix = f"{self._tidal_root_id()}:search:"
+        if not media_id.startswith(prefix):
+            return None
+        parts = media_id[len(prefix):].split(":")
+        catalog = next(
+            (c for c in self._tidal_catalogs() if str(c.source_id) == parts[0]), None
+        )
+        if catalog is None or len(parts) not in (1, 3):
+            return None
+        if len(parts) == 1:
+            return catalog, None, None
+        words = unquote(parts[2])
+        if (
+            parts[1] not in {name for name, _ in TIDAL_SEARCH_FILTERS}
+            or valid_tidal_search(words) != words
+        ):
+            return None
+        return catalog, parts[1], words
+
+    def _tidal_search_groups(
+        self, catalog: RoomTidalCatalog, words: str
+    ) -> list[BrowseMedia]:
+        return [
+            BrowseMedia(
+                title=label,
+                media_class=MediaClass.DIRECTORY,
+                media_content_id=self._tidal_search_id(catalog, search_filter, words),
+                media_content_type=TIDAL_BROWSE_TYPE,
+                can_play=False,
+                can_expand=True,
+            )
+            for search_filter, label in TIDAL_SEARCH_FILTERS
+        ]
+
+    def _tidal_search_folder(self, catalog: RoomTidalCatalog) -> BrowseMedia:
+        words = getattr(self.runtime, "tidal_search", None)
+        return BrowseMedia(
+            title=f"Search: {words}" if words else "Search",
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=self._tidal_search_id(catalog),
+            media_content_type=TIDAL_BROWSE_TYPE,
+            can_play=False,
+            can_expand=True,
+            children=self._tidal_search_groups(catalog, words) if words else [],
+            children_media_class=MediaClass.DIRECTORY,
+        )
+
+    async def _async_browse_tidal_search(self, media_id: str) -> BrowseMedia | None:
+        """The Search folder (the last words' groups) or one group's first page."""
+        parsed = self._parse_tidal_search_id(media_id)
+        browser = self._tidal_browser()
+        if parsed is None or browser is None:
+            return None
+        catalog, search_filter, words = parsed
+        if search_filter is None:
+            return self._tidal_search_folder(catalog)
+        try:
+            items = await browser.search(catalog.source_id, self.device_id, search_filter, words)
+        except (TimeoutError, ValueError, UnsupportedCommand, DirectorRestError):
+            raise BrowseError("TIDAL did not answer this search") from None
+        label = next(label for name, label in TIDAL_SEARCH_FILTERS if name == search_filter)
+        return BrowseMedia(
+            title=f"{label}: {words}",
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=media_id,
+            media_content_type=TIDAL_BROWSE_TYPE,
+            can_play=False,
+            can_expand=True,
+            # Results open like the Library tab's screens.
+            children=[
+                self._tidal_browse_child(catalog, "Library", 1, item)
+                for item in items
+                if item.can_play or item.can_expand or item.item_type == TIDAL_BROWSE_TRACK_TYPE
+            ],
+            children_media_class=MediaClass.DIRECTORY,
+        )
+
+    async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
+        """Remember the words for the Search folder and return their result groups."""
+        words = valid_tidal_search(query.search_query)
+        catalogs = self._tidal_catalogs()
+        if words is None or self._tidal_browser() is None or not catalogs:
+            raise BrowseError("TIDAL search needs 1 to 60 characters")
+        catalog = self._catalog_for_media_id(query.media_content_id or "") or catalogs[0]
+        self.runtime.tidal_search = words
+        return SearchMedia(result=self._tidal_search_groups(catalog, words))
 
     def _parse_tidal_item_id(
         self, media_id: str
@@ -703,6 +810,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
 
         if (tidal_screen := await self._async_browse_tidal(media_content_id)) is not None:
             return tidal_screen
+        if (search := await self._async_browse_tidal_search(media_content_id)) is not None:
+            return search
 
         source_group = self._source_group_for_media_id(media_content_id)
         if source_group is not None:
@@ -822,7 +931,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                     can_expand=True,
                 )
                 for tab_id, _, label in (TIDAL_BROWSE_TABS if browsing else ())
-            ] + [
+            ] + ([self._tidal_search_folder(catalog)] if browsing else []) + [
                 BrowseMedia(
                     title=playlist.name,
                     media_class=MediaClass.PLAYLIST,

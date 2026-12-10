@@ -68,6 +68,11 @@ class FakeBrowseMedia:
         self.__dict__.update(kwargs)
 
 
+class FakeSearchMedia:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+
 class FakeMediaClass(StrEnum):
     ALBUM = "album"
     APP = "app"
@@ -100,6 +105,7 @@ class FakeMediaPlayerFeature(IntFlag):
     BROWSE_MEDIA = 1024
     PLAY_MEDIA = 2048
     SHUFFLE_SET = 4096
+    SEARCH_MEDIA = 4194304
 
 
 class FakeMediaPlayerState(StrEnum):
@@ -198,6 +204,8 @@ def ha_stub_modules():
     media.MediaPlayerEntityFeature = FakeMediaPlayerFeature
     media.MediaPlayerState = FakeMediaPlayerState
     media.MediaType = FakeMediaType
+    media.SearchMedia = FakeSearchMedia
+    media.SearchMediaQuery = SimpleNamespace
     modules["homeassistant.config_entries"].ConfigEntry = type("ConfigEntry", (), {})
     modules["homeassistant.core"].HomeAssistant = type("HomeAssistant", (), {})
     modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
@@ -408,7 +416,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             self.media_player.TIDAL_ACCOUNT_TYPE, tidal.children[0].media_content_id)
         self.assertEqual([child.title for child in account.children], [
             "Library", "TIDAL Masters", "What's New", "Rising", "Discovery", "Playlists",
-            "Genres", "Evening Mix"])
+            "Genres", "Search", "Evening Mix"])
         library = account.children[0]
         self.assertEqual(library.media_content_id, "control4_advanced:tidal:22:browse:1417:Library:0::")
 
@@ -469,6 +477,61 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         browser.browse.side_effect = TimeoutError
         with self.assertRaises(FakeBrowseError):
             await entity.async_browse_media(library.media_content_type, library.media_content_id)
+
+    async def test_tidal_search_folder_shows_the_last_words_groups(self):
+        from custom_components.control4_advanced.transport.tidal_browse import TidalBrowseItem
+
+        self.runtime.tidal_catalogs[22] = (RoomTidalCatalog(22, 1417, 1416, "Miki", ()),)
+        browser = SimpleNamespace(browse=AsyncMock(), search=AsyncMock(return_value=(
+            TidalBrowseItem("Big Head Todd and The Monsters", None, "15058", "artist", None),
+            TidalBrowseItem("Beautiful World", "Big Head Todd and The Monsters", "4076350", "album", None),
+            TidalBrowseItem("Bittersweet", "Big Head Todd and The Monsters", "3241708", "track", None),
+        )))
+        self.runtime.tidal_browser = browser
+        self.runtime.tidal_search = None
+        entity = self.media_player.Control4RoomMediaPlayer(self.runtime, self.items[22])
+        self.assertTrue(entity.supported_features & FakeMediaPlayerFeature.SEARCH_MEDIA)
+
+        folder_id = "control4_advanced:tidal:22:search:1417"
+        empty = await entity.async_browse_media(self.media_player.TIDAL_BROWSE_TYPE, folder_id)
+        self.assertEqual((empty.title, empty.children), ("Search", []))
+
+        found = await entity.async_search_media(SimpleNamespace(
+            search_query="  Big   Head Todd ", media_content_type=None, media_content_id=None))
+        self.assertEqual(self.runtime.tidal_search, "Big Head Todd")
+        self.assertEqual([group.title for group in found.result],
+                         ["Artists", "Albums", "Playlists", "Songs"])
+        self.assertEqual(found.result[3].media_content_id,
+                         "control4_advanced:tidal:22:search:1417:tracks:Big%20Head%20Todd")
+        browser.search.assert_not_awaited()
+
+        folder = await entity.async_browse_media(self.media_player.TIDAL_BROWSE_TYPE, folder_id)
+        self.assertEqual(folder.title, "Search: Big Head Todd")
+        songs = await entity.async_browse_media(
+            self.media_player.TIDAL_BROWSE_TYPE, folder.children[3].media_content_id)
+        browser.search.assert_awaited_once_with(1417, 22, "tracks", "Big Head Todd")
+        self.assertEqual(songs.title, "Songs: Big Head Todd")
+        artist, album, track = songs.children
+        self.assertEqual(artist.media_content_id,
+                         "control4_advanced:tidal:22:browse:1417:Library:2:artist:15058")
+        self.assertTrue(album.can_play)
+        self.assertFalse(track.can_play)
+
+        for media_id in (folder_id + ":videos:Todd", folder_id + ":tracks:" + "x" * 61,
+                         "control4_advanced:tidal:22:search:9999"):
+            with self.assertRaises(FakeBrowseError):
+                await entity.async_browse_media(self.media_player.TIDAL_BROWSE_TYPE, media_id)
+        # Spaces and line breaks fold to single spaces; control characters are refused.
+        for words in ("", "  ", "x" * 61, "a\x00b"):
+            with self.assertRaises(FakeBrowseError):
+                await entity.async_search_media(SimpleNamespace(
+                    search_query=words, media_content_type=None, media_content_id=None))
+        self.assertEqual(self.runtime.tidal_search, "Big Head Todd")
+
+        browser.search.side_effect = TimeoutError
+        with self.assertRaises(FakeBrowseError):
+            await entity.async_browse_media(
+                self.media_player.TIDAL_BROWSE_TYPE, folder.children[0].media_content_id)
 
     async def test_tidal_shuffle_is_remembered_for_the_next_playlist(self):
         evening = TidalPlaylist(

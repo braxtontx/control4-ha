@@ -406,7 +406,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             },
         })])
         self.rest.sent.clear()
-        for args in ((("search", "Todd"),), (("id", "<x>"),), (("id", 5),), (("tabId", ""),)):
+        for args in ((("search", "x" * 61),), (("search", "a\nb"),), (("search", " Todd"),),
+                     (("filter", "videos"),), (("id", "<x>"),), (("id", 5),), (("tabId", ""),)):
             with self.assertRaises(UnsupportedCommand):
                 await self.commands.tidal_browse(216, 10, 2, args)
         with self.assertRaises(UnsupportedCommand):
@@ -415,6 +416,14 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         # Queue actions share the sequence, so replies never collide.
         await self.commands.tidal_get_queue(216, 10)
         self.assertEqual(self.rest.sent[0][1]["tParams"]["SEQ"], 2)
+
+    async def test_tidal_search_sends_the_apps_three_args_escaped(self) -> None:
+        await self.commands.tidal_browse(216, 10, 7, (
+            ("id", "search/tracks"), ("filter", "tracks"), ("search", "Simon & Garfunkel <live>"),
+        ))
+        self.assertEqual(self.rest.sent[0][1]["tParams"]["ARGS"],
+                         '<args><arg name="id">search/tracks</arg><arg name="filter">tracks</arg>'
+                         '<arg name="search">Simon &amp; Garfunkel &lt;live&gt;</arg></args>')
 
     async def test_browsed_playlists_and_albums_use_the_programming_commands(self) -> None:
         self.assertTrue(self.commands.supports_tidal_album(97))

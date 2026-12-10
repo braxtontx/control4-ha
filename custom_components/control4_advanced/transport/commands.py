@@ -19,7 +19,12 @@ from .lighting_scenes import LIGHTING_SCENES_PATH, LightingScene
 from .playlists import TidalPlaylist
 from .rest import DirectorRestClient, DirectorRestError
 from .sources import RoomSource
-from .tidal_browse import _ITEM_ID, valid_tidal_browse_id
+from .tidal_browse import (
+    _ITEM_ID,
+    TIDAL_SEARCH_FILTERS,
+    valid_tidal_browse_id,
+    valid_tidal_search,
+)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,7 +60,7 @@ _ROOM_REMOTE_HOLD_COMMANDS = frozenset({
 TIDAL_QUEUE_NAVIGATOR_ID = "control4_advanced"
 # Queue item actions besides QueueSelect, tried one at a time on 2026-12-10.
 TIDAL_QUEUE_ITEM_ACTIONS = frozenset({"RemoveFromQueue", "TrackRadio", "ArtistRadio"})
-TIDAL_BROWSE_ARGS = frozenset({"id", "itemType", "screenId", "tabId", "screenDepth"})
+TIDAL_BROWSE_ARGS = frozenset({"id", "itemType", "screenId", "tabId", "screenDepth", "filter"})
 # Browsed items the driver's programming commands start: (command, item parameter).
 TIDAL_PLAY_COMMANDS = {
     "playlist": ("SelectPlaylist", "Playlist"),
@@ -618,7 +623,13 @@ class DeviceCommandClient:
         with this SEQ; see tidal_browse.TidalBrowser.
         """
         for name, value in args:
-            if name not in TIDAL_BROWSE_ARGS or not isinstance(value, str) or not _ITEM_ID.fullmatch(value):
+            if name == "search":
+                valid = valid_tidal_search(value) == value
+            elif name == "filter":
+                valid = value in {name for name, _ in TIDAL_SEARCH_FILTERS}
+            else:
+                valid = name in TIDAL_BROWSE_ARGS and isinstance(value, str) and bool(_ITEM_ID.fullmatch(value))
+            if not valid:
                 raise UnsupportedCommand("TIDAL browse argument is not supported")
         return await self._tidal_navigator_command(source_id, room_id, "Browse", args, sequence)
 

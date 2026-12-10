@@ -71,6 +71,8 @@ class Control4Runtime:
     tidal_shuffle: dict[int, bool] = field(default_factory=dict)
     tidal_queues: dict[int, RoomTidalQueue] = field(default_factory=dict)
     tidal_browser: TidalBrowser | None = None
+    # Last TIDAL search words, shown in every room's Search folder.
+    tidal_search: str | None = None
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:

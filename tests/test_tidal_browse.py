@@ -53,6 +53,7 @@ class TidalBrowseParsingTests(unittest.TestCase):
              "image": "https://example.com/not-tidal.jpg"},
             {"title": "Caroline", "id": 4076352, "itemType": "track",
              "artist": "Big Head Todd and The Monsters", "albumId": 4076350},
+            {"title": 2099, "id": 581748082, "itemType": "track", "artist": "Leopold Ross"},
         ]}})
         self.assertEqual(items, (
             TidalBrowseItem("Playlists Created By Me", None, "users/89112384/playlists", "link", None),
@@ -62,11 +63,13 @@ class TidalBrowseParsingTests(unittest.TestCase):
             TidalBrowseItem("Big Head Todd and The Monsters", None, "15058", "artist", None),
             TidalBrowseItem("Jazz", None, "Jazz", "genre", None),
             TidalBrowseItem("Caroline", "Big Head Todd and The Monsters", "4076352", "track", None),
+            # Numeric titles arrive as JSON numbers (2026-12-10).
+            TidalBrowseItem("2099", "Leopold Ross", "581748082", "track", None),
         ))
         # Tracks are listed but neither open nor play.
         self.assertEqual([(i.can_expand, i.can_play) for i in items],
                          [(True, False), (False, True), (False, True), (True, False), (True, False),
-                          (False, False)])
+                          (False, False), (False, False)])
 
     def test_items_with_bad_ids_or_types_are_dropped(self) -> None:
         items = tidal_browse_items({"List": {"item": [
@@ -111,6 +114,20 @@ class TidalBrowserTests(unittest.IsolatedAsyncioTestCase):
             ("screenId", "GenresScreen"), ("tabId", "Genres"), ("screenDepth", "0")))
         await browser.browse(216, 10, tab="Library", depth=2, item_type="artist", item_id="15058")
         self.assertIn(("screenId", "CollectionScreen"), commands.sent[-1][3])
+
+    async def test_search_sends_only_the_apps_three_args(self) -> None:
+        commands = FakeCommands({"Collection": {"id": "search/tracks"}, "List": {"length": 225, "item": [
+            {"title": "Bittersweet", "id": 3241708, "itemType": "track", "artist": "Big Head Todd"}]}})
+        browser = commands.browser = TidalBrowser(commands, "control4_advanced")
+        items = await browser.search(216, 10, "tracks", "Big Head Todd")
+        self.assertEqual([item.title for item in items], ["Bittersweet"])
+        self.assertEqual(commands.sent[0][3], (
+            ("id", "search/tracks"), ("filter", "tracks"), ("search", "Big Head Todd")))
+        for search_filter, words in (("videos", "x"), ("tracks", ""), ("tracks", " padded"),
+                                     ("tracks", "x" * 61), ("tracks", "a\tb")):
+            with self.assertRaises(ValueError):
+                await browser.search(216, 10, search_filter, words)
+        self.assertEqual(len(commands.sent), 1)
 
     async def test_browse_times_out_and_refuses_unknown_screens(self) -> None:
         commands = FakeCommands()
