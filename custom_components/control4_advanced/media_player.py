@@ -22,6 +22,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import Control4Runtime
@@ -995,6 +996,11 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                 catalog.source_id,
             )
             return
+        if media_type == MediaType.TRACK and media_id.startswith(f"{self._tidal_root_id()}:item:"):
+            # Browsed songs are listed for reference; Control4 never started one on its own.
+            raise HomeAssistantError(
+                "TIDAL songs can't be started on their own. Play the album or playlist instead."
+            )
         if media_type == SOURCE_TYPE:
             source = self._source_for_media_id(media_id)
             if source is None:

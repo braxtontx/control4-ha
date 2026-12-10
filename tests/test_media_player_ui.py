@@ -189,7 +189,7 @@ class FakeSessionCoordinator:
 def ha_stub_modules():
     names = (
         "homeassistant", "homeassistant.components", "homeassistant.components.media_player",
-        "homeassistant.config_entries", "homeassistant.core", "homeassistant.helpers",
+        "homeassistant.config_entries", "homeassistant.core", "homeassistant.exceptions", "homeassistant.helpers",
         "homeassistant.helpers.device_registry", "homeassistant.helpers.entity",
         "homeassistant.helpers.entity_platform",
     )
@@ -208,6 +208,7 @@ def ha_stub_modules():
     media.SearchMediaQuery = SimpleNamespace
     modules["homeassistant.config_entries"].ConfigEntry = type("ConfigEntry", (), {})
     modules["homeassistant.core"].HomeAssistant = type("HomeAssistant", (), {})
+    modules["homeassistant.exceptions"].HomeAssistantError = type("HomeAssistantError", (Exception,), {})
     modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
     modules["homeassistant.helpers.entity"].Entity = FakeEntity
     modules["homeassistant.helpers.entity_platform"].AddConfigEntryEntitiesCallback = object
@@ -461,10 +462,13 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:9999:album:3241699"),
             (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:1417:album:32416x9"),
             (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:1417:track:4076352"),
-            (FakeMediaType.TRACK, track.media_content_id),
         ):
             with self.assertRaises(UnsupportedCommand):
                 await entity.async_play_media(media_type, media_id)
+        # A tapped song gets a plain message instead of an unexpected-error traceback.
+        with self.assertRaisesRegex(sys.modules["homeassistant.exceptions"].HomeAssistantError,
+                                    "Play the album or playlist"):
+            await entity.async_play_media(track.media_content_type, track.media_content_id)
         self.assertEqual(self.commands.tidal_play_browsed.await_count, 2)
         browser.browse.reset_mock()
         for media_id in ("control4_advanced:tidal:22:browse:1417:Settings:0::",
