@@ -40,7 +40,7 @@ TIDAL_ACCOUNT_TYPE = "control4_tidal_account"
 TUNEIN_ROOT_TYPE = "control4_tunein"
 TUNEIN_SOURCE_TYPE = "control4_tunein_source"
 VOLUME_CONFIRMATION_TIMEOUT = 8.0
-TIDAL_UP_NEXT_COUNT = 5
+TIDAL_UP_NEXT_COUNT = 50
 
 
 async def async_setup_entry(
@@ -56,6 +56,9 @@ async def async_setup_entry(
 
 class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
     """Expose only commands supported by this room's Director metadata."""
+
+    # The up-next list changes every track; keep it out of the recorder.
+    _unrecorded_attributes = frozenset({"control4_up_next"})
 
     def __init__(self, runtime: Control4Runtime, item: dict) -> None:
         super().__init__(runtime, item)

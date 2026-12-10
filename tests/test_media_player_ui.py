@@ -506,6 +506,23 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             ["Three"],
         )
 
+        # Up next lists at most 50 tracks and stays out of the recorder.
+        await entity._on_event(tidal_event("QueueChanged", {
+            "NowPlayingIndex": 0,
+            "List": {"item": [track(f"T{i}", "3:00") for i in range(60)]},
+        }))
+        up_next = entity.extra_state_attributes["control4_up_next"]
+        self.assertEqual((len(up_next), up_next[0]["title"], up_next[-1]["title"]),
+                         (50, "T1", "T50"))
+        self.assertIn(
+            "control4_up_next",
+            self.media_player.Control4RoomMediaPlayer._unrecorded_attributes,
+        )
+        await entity._on_event(tidal_event("QueueChanged", {
+            "NowPlayingIndex": 1,
+            "List": {"item": [track("One", "3:10"), track("Two", "4:00"), track("Three", "2:00")]},
+        }))
+
         # A room joining the group hears only the index under a new queue ID;
         # it shows the list of the room that started the queue.
         self.items[23] = {"id": 23, "name": "Garage", "proxy": "roomdevice",
