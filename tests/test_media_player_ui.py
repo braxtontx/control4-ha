@@ -117,6 +117,7 @@ class FakeCommands:
         self.add_rooms_to_session = AsyncMock()
         self.tidal_playlist = AsyncMock()
         self.tidal_queue_select = AsyncMock()
+        self.tidal_queue_item_action = AsyncMock()
         self.tunein_favorite = AsyncMock()
         self.source_supported = True
         self.off_supported = True
@@ -446,7 +447,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
                 {"width": 320, "height": 320,
                  "$t": f"http://resources.tidal.com/images/{title}/320x320.jpg"}]}
             if entry_id is not None:
-                item["idInQ"] = entry_id
+                item.update(idInQ=entry_id, id=entry_id * 100, artistId=7, albumId=entry_id * 10)
             return item
 
         def dashboard(items, queue_id):
@@ -504,6 +505,17 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         for media_id in ("14", "x", "-13", "13.0", ""):
             with self.assertRaises(UnsupportedCommand):
                 await entity.async_play_media(queue_item, media_id)
+        self.commands.tidal_queue_select.assert_awaited_once()
+
+        # The item's other actions send its track, artist and album IDs (observed 2026-12-10).
+        for media_type, action in (("control4_tidal_queue_remove", "RemoveFromQueue"),
+                                   ("control4_tidal_track_radio", "TrackRadio"),
+                                   ("control4_tidal_artist_radio", "ArtistRadio")):
+            await entity.async_play_media(media_type, "13")
+            self.commands.tidal_queue_item_action.assert_awaited_with(1417, 22, action, 13, 1300, 7, 130)
+            with self.assertRaises(UnsupportedCommand):
+                await entity.async_play_media(media_type, "14")
+        self.assertEqual(self.commands.tidal_queue_item_action.await_count, 3)
         self.commands.tidal_queue_select.assert_awaited_once()
 
         # Other rooms, other items and unrelated TIDAL events change nothing.

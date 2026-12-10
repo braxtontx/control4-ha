@@ -380,6 +380,33 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                 await self.commands.tidal_queue_select(*args)
         self.assertFalse(self.rest.sent)
 
+    async def test_tidal_queue_item_actions_send_the_item_ids(self) -> None:
+        for action in ("RemoveFromQueue", "TrackRadio", "ArtistRadio"):
+            await self.commands.tidal_queue_item_action(216, 10, action, 575, 329604, 6890, 329592)
+        self.assertEqual(self.rest.sent, [
+            ("/api/v1/items/216/commands", {
+                "async": True,
+                "command": action,
+                "tParams": {
+                    "ROOMID": 10,
+                    "NAVID": "control4_advanced",
+                    "SEQ": seq,
+                    "LOCALE": "en-US",
+                    "ARGS": '<args><arg name="idInQ">575</arg><arg name="id">329604</arg>'
+                            '<arg name="artistId">6890</arg><arg name="albumId">329592</arg></args>',
+                },
+            })
+            for seq, action in enumerate(("RemoveFromQueue", "TrackRadio", "ArtistRadio"), 1)
+        ])
+
+        self.rest.sent.clear()
+        for args in ((216, 10, "QueueSelect", 575, 1, 2, 3), (216, 10, "AddToLibrary", 575, 1, 2, 3),
+                     (216, 10, "TrackRadio", 575, 0, 2, 3), (216, 10, "TrackRadio", 575, 1, "2", 3),
+                     (216, 10, "ArtistRadio", 575, 1, 2, None), (216, 0, "TrackRadio", 575, 1, 2, 3)):
+            with self.assertRaises(UnsupportedCommand):
+                await self.commands.tidal_queue_item_action(*args)
+        self.assertFalse(self.rest.sent)
+
     async def test_tidal_playlist_can_start_shuffled_when_on_is_advertised(self) -> None:
         playlist = TidalPlaylist(
             "TIDAL", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"

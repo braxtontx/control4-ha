@@ -73,6 +73,13 @@ class TidalQueueEventTests(unittest.TestCase):
         update = tidal_queue_update(queue(0, items))
         self.assertEqual([item.entry_id for item in update.items], [725, None, None, None])
 
+    def test_track_artist_and_album_ids_are_kept_when_valid(self) -> None:
+        items = [dict(track("A", "3:00"), id=329604, artistId=6890, albumId=329592),
+                 dict(track("B", "3:00"), id="329604", artistId=0, albumId=False)]
+        update = tidal_queue_update(queue(0, items))
+        self.assertEqual([(i.track_id, i.artist_id, i.album_id) for i in update.items],
+                         [(329604, 6890, 329592), (None, None, None)])
+
     def test_index_only_queue_event_keeps_the_list_unknown(self) -> None:
         update = tidal_queue_update(queue(9))
         self.assertEqual(update.index, 9)

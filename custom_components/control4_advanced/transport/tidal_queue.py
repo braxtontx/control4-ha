@@ -12,7 +12,10 @@ that play it. Observed on a Core controller (2026-12-08/09):
 * ``ProgressChanged`` always reported zero offset and length, so playback
   position is estimated from track changes and the queued track durations.
 * Each ``List`` item carries ``idInQ``, its queue entry ID, and the default
-  action ``QueueSelect``, which jumps the room to that entry.
+  action ``QueueSelect``, which jumps the room to that entry. Its
+  ``actions_list`` also offers ``RemoveFromQueue``, ``TrackRadio`` and
+  ``ArtistRadio``, which take the item's ``idInQ``, ``id`` (TIDAL track),
+  ``artistId`` and ``albumId``.
 
 Nothing here sends a command to Director.
 """
@@ -42,6 +45,10 @@ class TidalQueueItem:
     image_url: str | None
     # Director's queue entry ID (idInQ), the argument of the QueueSelect action.
     entry_id: int | None = None
+    # TIDAL's track, artist and album IDs, sent with the other item actions.
+    track_id: int | None = None
+    artist_id: int | None = None
+    album_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -103,7 +110,6 @@ def _queue_items(value: Any) -> tuple[TidalQueueItem, ...] | None:
         title = _media_text(item.get("title"))
         if title is None:
             continue
-        entry_id = item.get("idInQ")
         result.append(
             TidalQueueItem(
                 title=title,
@@ -111,12 +117,17 @@ def _queue_items(value: Any) -> tuple[TidalQueueItem, ...] | None:
                 album=_media_text(item.get("album")),
                 duration=_duration_seconds(item.get("duration")),
                 image_url=_image_url(item),
-                entry_id=entry_id
-                if type(entry_id) is int and 0 < entry_id <= 2147483647
-                else None,
+                entry_id=_positive_id(item.get("idInQ")),
+                track_id=_positive_id(item.get("id")),
+                artist_id=_positive_id(item.get("artistId")),
+                album_id=_positive_id(item.get("albumId")),
             )
         )
     return tuple(result)
+
+
+def _positive_id(value: Any) -> int | None:
+    return value if type(value) is int and 0 < value <= 2147483647 else None
 
 
 def _rooms(value: Any) -> frozenset[int]:

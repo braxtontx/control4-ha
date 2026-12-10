@@ -40,6 +40,12 @@ TIDAL_ACCOUNT_TYPE = "control4_tidal_account"
 TUNEIN_ROOT_TYPE = "control4_tunein"
 TUNEIN_SOURCE_TYPE = "control4_tunein_source"
 TIDAL_QUEUE_ITEM_TYPE = "control4_tidal_queue_item"
+# play_media types for the queue item's other actions; the media ID is its entry ID.
+TIDAL_QUEUE_ACTION_TYPES = {
+    "control4_tidal_queue_remove": "RemoveFromQueue",
+    "control4_tidal_track_radio": "TrackRadio",
+    "control4_tidal_artist_radio": "ArtistRadio",
+}
 VOLUME_CONFIRMATION_TIMEOUT = 8.0
 TIDAL_UP_NEXT_COUNT = 50
 
@@ -645,6 +651,11 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         if media_type == TIDAL_QUEUE_ITEM_TYPE:
             await self._async_play_tidal_queue_item(media_id)
             return
+        if media_type in TIDAL_QUEUE_ACTION_TYPES:
+            await self._async_play_tidal_queue_item(
+                media_id, TIDAL_QUEUE_ACTION_TYPES[media_type]
+            )
+            return
         if media_type == SOURCE_TYPE:
             source = self._source_for_media_id(media_id)
             if source is None:
@@ -684,8 +695,10 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             media_type, media_id, playlist.name, catalog.source_id
         )
 
-    async def _async_play_tidal_queue_item(self, media_id: str) -> None:
-        """Jump to one entry of the TIDAL queue this room is playing now."""
+    async def _async_play_tidal_queue_item(
+        self, media_id: str, action: str | None = None
+    ) -> None:
+        """Jump to, or run another action on, one entry of this room's TIDAL queue."""
         queue = self._active_tidal_queue()
         source = self._display_source()
         entry_id = (
@@ -693,15 +706,28 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             if media_id.isdecimal() and len(media_id) <= 10
             else None
         )
-        if (
-            queue is None
-            or source is None
-            or entry_id is None
-            or not any(item.entry_id == entry_id for item in queue.items)
-        ):
+        item = (
+            next((item for item in queue.items if item.entry_id == entry_id), None)
+            if queue is not None and entry_id is not None
+            else None
+        )
+        if item is None or source is None:
             raise UnsupportedCommand("track is not in this room's TIDAL queue")
-        await self.runtime.commands.tidal_queue_select(
-            source.device_id, self.device_id, entry_id
+        if action is None:
+            await self.runtime.commands.tidal_queue_select(
+                source.device_id, self.device_id, entry_id
+            )
+            return
+        if None in (item.track_id, item.artist_id, item.album_id):
+            raise UnsupportedCommand("TIDAL did not report this track's IDs")
+        await self.runtime.commands.tidal_queue_item_action(
+            source.device_id,
+            self.device_id,
+            action,
+            entry_id,
+            item.track_id,
+            item.artist_id,
+            item.album_id,
         )
 
     def _grouping_ready(self) -> bool:

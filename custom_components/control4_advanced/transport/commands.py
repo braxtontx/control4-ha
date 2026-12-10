@@ -51,6 +51,8 @@ _ROOM_REMOTE_HOLD_COMMANDS = frozenset({
 # The Navigator identity sent with TIDAL queue actions. Director passes NAVID
 # and SEQ through to the media service, which replies to that identity only.
 TIDAL_QUEUE_NAVIGATOR_ID = "control4_advanced"
+# Queue item actions besides QueueSelect, tried one at a time on 2026-12-10.
+TIDAL_QUEUE_ITEM_ACTIONS = frozenset({"RemoveFromQueue", "TrackRadio", "ArtistRadio"})
 
 
 class UnsupportedCommand(ValueError):
@@ -558,23 +560,63 @@ class DeviceCommandClient:
         broadcast QueueChanged with the new index to the room. Callers must
         pass an entry ID from the room's current queue.
         """
-        for name, value in (
-            ("source", source_id), ("room", room_id), ("queue entry", entry_id)
-        ):
+        return await self._tidal_queue_command(
+            source_id, room_id, "QueueSelect", (("idInQ", entry_id),)
+        )
+
+    async def tidal_queue_item_action(
+        self,
+        source_id: int,
+        room_id: int,
+        action: str,
+        entry_id: int,
+        track_id: int,
+        artist_id: int,
+        album_id: int,
+    ) -> Any:
+        """Remove a queued track or start its track or artist radio in one room.
+
+        Observed 2026-12-10: RemoveFromQueue answered with empty data and
+        dropped the entry; TrackRadio and ArtistRadio answered NextScreen
+        ``#nowplaying`` and replaced the room's queue with a station.
+        """
+        if action not in TIDAL_QUEUE_ITEM_ACTIONS:
+            raise UnsupportedCommand("TIDAL queue action is not supported")
+        return await self._tidal_queue_command(
+            source_id,
+            room_id,
+            action,
+            (
+                ("idInQ", entry_id),
+                ("id", track_id),
+                ("artistId", artist_id),
+                ("albumId", album_id),
+            ),
+        )
+
+    async def _tidal_queue_command(
+        self,
+        source_id: int,
+        room_id: int,
+        command: str,
+        args: tuple[tuple[str, int], ...],
+    ) -> Any:
+        for name, value in (("source", source_id), ("room", room_id), *args):
             if type(value) is not int or not 0 < value <= 2147483647:
                 raise UnsupportedCommand(f"TIDAL {name} ID must be a positive integer")
         self._tidal_queue_sequence = self._tidal_queue_sequence % 1000000 + 1
+        arg_xml = "".join(f'<arg name="{name}">{value}</arg>' for name, value in args)
         return await self.rest.post_json(
             f"/api/v1/items/{source_id}/commands",
             {
                 "async": True,
-                "command": "QueueSelect",
+                "command": command,
                 "tParams": {
                     "ROOMID": room_id,
                     "NAVID": TIDAL_QUEUE_NAVIGATOR_ID,
                     "SEQ": self._tidal_queue_sequence,
                     "LOCALE": "en-US",
-                    "ARGS": f'<args><arg name="idInQ">{entry_id}</arg></args>',
+                    "ARGS": f"<args>{arg_xml}</args>",
                 },
             },
         )
