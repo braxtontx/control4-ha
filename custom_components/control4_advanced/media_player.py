@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 import math
 from typing import Any
+from urllib.parse import quote, unquote
 
 from homeassistant.components.media_player import (
     BrowseError,
@@ -28,6 +29,15 @@ from .transport.commands import UnsupportedCommand
 from .transport.events import NormalizedEvent, normalize_rest_variables
 from .transport.favorites import RoomTuneInCatalog, TuneInFavorite
 from .transport.playlists import RoomTidalCatalog, TidalPlaylist
+from .transport.rest import DirectorRestError
+from .transport.tidal_browse import (
+    MAX_TIDAL_BROWSE_DEPTH,
+    TIDAL_BROWSE_LINK_SCREENS,
+    TIDAL_BROWSE_TABS,
+    TidalBrowseItem,
+    TidalBrowser,
+    valid_tidal_browse_id,
+)
 from .transport.sources import RoomSource
 from .transport.tidal_queue import RoomTidalQueue, tidal_queue_update
 
@@ -40,6 +50,7 @@ TIDAL_ACCOUNT_TYPE = "control4_tidal_account"
 TUNEIN_ROOT_TYPE = "control4_tunein"
 TUNEIN_SOURCE_TYPE = "control4_tunein_source"
 TIDAL_QUEUE_ITEM_TYPE = "control4_tidal_queue_item"
+TIDAL_BROWSE_TYPE = "control4_tidal_browse"
 # play_media types for the queue item's other actions; the media ID is its entry ID.
 TIDAL_QUEUE_ACTION_TYPES = {
     "control4_tidal_queue_remove": "RemoveFromQueue",
@@ -397,6 +408,132 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             f"{catalog.source_id}:{playlist.playlist_id}"
         )
 
+    def _tidal_browser(self) -> TidalBrowser | None:
+        return getattr(self.runtime, "tidal_browser", None)
+
+    def _tidal_browse_id(
+        self, catalog: RoomTidalCatalog, tab: str, depth: int,
+        item_type: str = "", item_id: str = "",
+    ) -> str:
+        return (
+            f"{self._tidal_root_id()}:browse:{catalog.source_id}:{tab}:{depth}:"
+            f"{item_type}:{quote(item_id, safe='')}"
+        )
+
+    def _tidal_item_id(self, catalog: RoomTidalCatalog, item: TidalBrowseItem) -> str:
+        return (
+            f"{self._tidal_root_id()}:item:{catalog.source_id}:"
+            f"{item.item_type}:{item.item_id}"
+        )
+
+    def _parse_tidal_browse_id(
+        self, media_id: str
+    ) -> tuple[RoomTidalCatalog, str, int, str | None, str | None] | None:
+        """Resolve a browse ID to (catalog, tab, depth, item type, item ID)."""
+        prefix = f"{self._tidal_root_id()}:browse:"
+        if not media_id.startswith(prefix):
+            return None
+        parts = media_id[len(prefix):].split(":")
+        if len(parts) != 5 or not parts[2].isdecimal() or len(parts[2]) > 2:
+            return None
+        source, tab, depth, item_type, raw_id = parts
+        catalog = next(
+            (c for c in self._tidal_catalogs() if str(c.source_id) == source), None
+        )
+        if (
+            catalog is None
+            or tab not in {tab_id for tab_id, _, _ in TIDAL_BROWSE_TABS}
+            or int(depth) > MAX_TIDAL_BROWSE_DEPTH
+        ):
+            return None
+        if not item_type and not raw_id:
+            return catalog, tab, int(depth), None, None
+        item_id = unquote(raw_id)
+        if (
+            item_type not in TIDAL_BROWSE_LINK_SCREENS
+            or valid_tidal_browse_id(item_type, item_id) != item_id
+        ):
+            return None
+        return catalog, tab, int(depth), item_type, item_id
+
+    def _parse_tidal_item_id(
+        self, media_id: str
+    ) -> tuple[RoomTidalCatalog, str, str] | None:
+        """Resolve a playable browsed item to (catalog, item type, item ID)."""
+        prefix = f"{self._tidal_root_id()}:item:"
+        if not media_id.startswith(prefix):
+            return None
+        parts = media_id[len(prefix):].split(":")
+        if len(parts) != 3:
+            return None
+        source, item_type, item_id = parts
+        catalog = next(
+            (c for c in self._tidal_catalogs() if str(c.source_id) == source), None
+        )
+        if (
+            catalog is None
+            or item_type not in ("playlist", "album")
+            or valid_tidal_browse_id(item_type, item_id) != item_id
+        ):
+            return None
+        return catalog, item_type, item_id
+
+    def _tidal_browse_child(
+        self, catalog: RoomTidalCatalog, tab: str, depth: int, item: TidalBrowseItem
+    ) -> BrowseMedia:
+        if item.can_play:
+            album = item.item_type == "album"
+            return BrowseMedia(
+                title=f"{item.title} · {item.subtitle}" if album and item.subtitle else item.title,
+                media_class=MediaClass.ALBUM if album else MediaClass.PLAYLIST,
+                media_content_id=self._tidal_item_id(catalog, item),
+                media_content_type=MediaType.ALBUM if album else MediaType.PLAYLIST,
+                can_play=True,
+                can_expand=False,
+                thumbnail=item.image_url,
+            )
+        return BrowseMedia(
+            title=item.title,
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=self._tidal_browse_id(
+                catalog, tab, depth + 1, item.item_type, item.item_id
+            ),
+            media_content_type=TIDAL_BROWSE_TYPE,
+            can_play=False,
+            can_expand=True,
+            thumbnail=item.image_url,
+        )
+
+    async def _async_browse_tidal(self, media_id: str) -> BrowseMedia | None:
+        """Open one TIDAL tab or link through the media service's Browse screens."""
+        parsed = self._parse_tidal_browse_id(media_id)
+        browser = self._tidal_browser()
+        if parsed is None or browser is None:
+            return None
+        catalog, tab, depth, item_type, item_id = parsed
+        try:
+            items = await browser.browse(
+                catalog.source_id, self.device_id, tab=tab, depth=depth,
+                item_type=item_type, item_id=item_id,
+            )
+        except (TimeoutError, ValueError, UnsupportedCommand, DirectorRestError):
+            raise BrowseError("TIDAL did not answer for this screen") from None
+        title = next(label for tab_id, _, label in TIDAL_BROWSE_TABS if tab_id == tab)
+        return BrowseMedia(
+            title=title,
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=media_id,
+            media_content_type=TIDAL_BROWSE_TYPE,
+            can_play=False,
+            can_expand=True,
+            children=[
+                self._tidal_browse_child(catalog, tab, depth, item)
+                for item in items
+                if item.can_play or item.can_expand
+            ],
+            children_media_class=MediaClass.DIRECTORY,
+        )
+
     def _catalog_for_media_id(self, media_id: str) -> RoomTidalCatalog | None:
         return next(
             (
@@ -485,8 +622,9 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
     ) -> BrowseMedia:
         """Show validated room sources and configured media favorites."""
         sources = self._playable_sources()
+        browsing = self._tidal_browser() is not None
         catalogs = tuple(
-            catalog for catalog in self._tidal_catalogs() if catalog.playlists
+            catalog for catalog in self._tidal_catalogs() if catalog.playlists or browsing
         )
         tunein_catalogs = self._tunein_catalogs()
         if not sources and not catalogs and not tunein_catalogs:
@@ -543,6 +681,9 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                 children=children,
                 children_media_class=MediaClass.DIRECTORY,
             )
+
+        if (tidal_screen := await self._async_browse_tidal(media_content_id)) is not None:
+            return tidal_screen
 
         source_group = self._source_group_for_media_id(media_content_id)
         if source_group is not None:
@@ -654,6 +795,16 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             can_expand=True,
             children=[
                 BrowseMedia(
+                    title=label,
+                    media_class=MediaClass.DIRECTORY,
+                    media_content_id=self._tidal_browse_id(catalog, tab_id, 0),
+                    media_content_type=TIDAL_BROWSE_TYPE,
+                    can_play=False,
+                    can_expand=True,
+                )
+                for tab_id, _, label in (TIDAL_BROWSE_TABS if browsing else ())
+            ] + [
+                BrowseMedia(
                     title=playlist.name,
                     media_class=MediaClass.PLAYLIST,
                     media_content_id=self._tidal_playlist_id(catalog, playlist),
@@ -693,6 +844,20 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             await self._async_play_tidal_queue_item(
                 media_id, TIDAL_QUEUE_ACTION_TYPES[media_type]
             )
+            return
+        if (browsed := self._parse_tidal_item_id(media_id)) is not None:
+            catalog, item_type, item_id = browsed
+            if str(media_type) != item_type:
+                raise UnsupportedCommand("TIDAL media type does not match the item")
+            await self.runtime.commands.tidal_play_browsed(
+                catalog.protocol_id,
+                self.device_id,
+                item_type,
+                item_id,
+                shuffle=self.runtime.tidal_shuffle.get(self.device_id, False),
+            )
+            await self._confirm_media_source(catalog.source_id)
+            self._remember_media(media_type, media_id, catalog.source_name, catalog.source_id)
             return
         if media_type == SOURCE_TYPE:
             source = self._source_for_media_id(media_id)

@@ -12,12 +12,14 @@ from collections.abc import Iterable
 import logging
 import math
 from typing import Any
+from xml.sax.saxutils import escape
 
 from .favorites import TuneInFavorite
 from .lighting_scenes import LIGHTING_SCENES_PATH, LightingScene
 from .playlists import TidalPlaylist
 from .rest import DirectorRestClient, DirectorRestError
 from .sources import RoomSource
+from .tidal_browse import _ITEM_ID, valid_tidal_browse_id
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +55,12 @@ _ROOM_REMOTE_HOLD_COMMANDS = frozenset({
 TIDAL_QUEUE_NAVIGATOR_ID = "control4_advanced"
 # Queue item actions besides QueueSelect, tried one at a time on 2026-12-10.
 TIDAL_QUEUE_ITEM_ACTIONS = frozenset({"RemoveFromQueue", "TrackRadio", "ArtistRadio"})
+TIDAL_BROWSE_ARGS = frozenset({"id", "itemType", "screenId", "tabId", "screenDepth"})
+# Browsed items the driver's programming commands start: (command, item parameter).
+TIDAL_PLAY_COMMANDS = {
+    "playlist": ("SelectPlaylist", "Playlist"),
+    "album": ("SelectAlbum", "Album"),
+}
 
 
 class UnsupportedCommand(ValueError):
@@ -280,21 +288,28 @@ class DeviceCommandClient:
 
     def supports_tidal_playlist(self, protocol_id: int) -> bool:
         """Require the exact TIDAL programming command shape seen on Director."""
-        record = self._metadata.get(protocol_id, {}).get("SelectPlaylist")
+        return self._supports_tidal_select(protocol_id, "SelectPlaylist", "Playlist")
+
+    def supports_tidal_album(self, protocol_id: int) -> bool:
+        """SelectAlbum is advertised with the same shape as SelectPlaylist."""
+        return self._supports_tidal_select(protocol_id, "SelectAlbum", "Album")
+
+    def _supports_tidal_select(self, protocol_id: int, command: str, item: str) -> bool:
+        record = self._metadata.get(protocol_id, {}).get(command)
         if record is None or not isinstance(record.get("params"), list):
             return False
         specs = record["params"]
         if len(specs) != 3 or not all(isinstance(spec, dict) for spec in specs):
             return False
         by_name = {spec.get("name"): spec for spec in specs}
-        playlist = by_name.get("Playlist", {})
+        selected = by_name.get(item, {})
         room = by_name.get("Room", {})
         shuffle = by_name.get("Shuffle", {})
         room_items = room.get("items")
         shuffle_items = shuffle.get("items")
         return (
-            set(by_name) == {"Playlist", "Room", "Shuffle"}
-            and playlist.get("type") == "CUSTOM_SELECT:SelectPlaylistName"
+            set(by_name) == {item, "Room", "Shuffle"}
+            and selected.get("type") == f"CUSTOM_SELECT:{command}Name"
             and room.get("type") == "DEVICE_SELECTOR"
             and isinstance(room_items, list)
             and "roomdevice.c4i" in room_items
@@ -304,11 +319,14 @@ class DeviceCommandClient:
             and any(str(item).casefold() == "off" for item in shuffle_items)
         )
 
-    def _tidal_shuffle_value(self, protocol_id: int, shuffle: bool) -> str | None:
+    def _tidal_shuffle_value(
+        self, protocol_id: int, shuffle: bool, command: str = "SelectPlaylist"
+    ) -> str | None:
         """Return Director's own Off/On spelling, or None when it is not advertised."""
-        if not self.supports_tidal_playlist(protocol_id):
+        item = next(param for name, param in TIDAL_PLAY_COMMANDS.values() if name == command)
+        if not self._supports_tidal_select(protocol_id, command, item):
             return None
-        specs = self._metadata[protocol_id]["SelectPlaylist"]["params"]
+        specs = self._metadata[protocol_id][command]["params"]
         items = next(spec for spec in specs if spec.get("name") == "Shuffle")["items"]
         wanted = "on" if shuffle else "off"
         return next((str(item) for item in items if str(item).casefold() == wanted), None)
@@ -551,6 +569,59 @@ class DeviceCommandClient:
             },
         )
 
+    async def tidal_play_browsed(
+        self,
+        protocol_id: int,
+        room_id: int,
+        item_type: str,
+        item_id: str,
+        shuffle: bool = False,
+    ) -> Any:
+        """Start a browsed TIDAL playlist (UUID) or album (numeric ID) in one room.
+
+        Uses the driver's SelectPlaylist or SelectAlbum programming command;
+        observed 2026-12-10, SelectAlbum started an album from its first track.
+        """
+        command, item = TIDAL_PLAY_COMMANDS.get(item_type, (None, None))
+        if command is None or valid_tidal_browse_id(item_type, item_id) != item_id:
+            raise UnsupportedCommand("TIDAL item cannot be played")
+        if type(room_id) is not int or not 0 < room_id <= 2147483647:
+            raise UnsupportedCommand("room ID must be a positive integer")
+        if type(shuffle) is not bool:
+            raise UnsupportedCommand("TIDAL shuffle must be true or false")
+        shuffle_value = self._tidal_shuffle_value(protocol_id, shuffle, command)
+        if shuffle_value is None:
+            raise UnsupportedCommand("Director did not advertise a compatible TIDAL command")
+        return await self.rest.post_json(
+            f"/api/v1/items/{protocol_id}/commands",
+            {
+                "command": command,
+                "params": {item: item_id, "Room": str(room_id), "Shuffle": shuffle_value},
+            },
+        )
+
+    def next_tidal_sequence(self) -> int:
+        """Reserve the SEQ of the next Navigator request, so a reply can be awaited first."""
+        self._tidal_queue_sequence = self._tidal_queue_sequence % 1000000 + 1
+        return self._tidal_queue_sequence
+
+    async def tidal_browse(
+        self,
+        source_id: int,
+        room_id: int,
+        sequence: int,
+        args: tuple[tuple[str, str], ...],
+    ) -> Any:
+        """Ask the TIDAL media service for one Navigator screen (MSP Browse).
+
+        Observed 2026-12-10: the reply arrives on the WebSocket as RESPONSE
+        with this SEQ; see tidal_browse.TidalBrowser.
+        """
+        for name, value in args:
+            if name not in TIDAL_BROWSE_ARGS or not isinstance(value, str) or not _ITEM_ID.fullmatch(value):
+                raise UnsupportedCommand("TIDAL browse argument is not supported")
+        return await self._tidal_navigator_command(source_id, room_id, "Browse", args, sequence)
+
     async def tidal_queue_select(
         self, source_id: int, room_id: int, entry_id: int
     ) -> Any:
@@ -610,11 +681,31 @@ class DeviceCommandClient:
         command: str,
         args: tuple[tuple[str, int], ...],
     ) -> Any:
-        for name, value in (("source", source_id), ("room", room_id), *args):
+        for name, value in args:
             if type(value) is not int or not 0 < value <= 2147483647:
                 raise UnsupportedCommand(f"TIDAL {name} ID must be a positive integer")
-        self._tidal_queue_sequence = self._tidal_queue_sequence % 1000000 + 1
-        arg_xml = "".join(f'<arg name="{name}">{value}</arg>' for name, value in args)
+        return await self._tidal_navigator_command(
+            source_id,
+            room_id,
+            command,
+            tuple((name, str(value)) for name, value in args),
+            self.next_tidal_sequence(),
+        )
+
+    async def _tidal_navigator_command(
+        self,
+        source_id: int,
+        room_id: int,
+        command: str,
+        args: tuple[tuple[str, str], ...],
+        sequence: int,
+    ) -> Any:
+        for name, value in (("source", source_id), ("room", room_id)):
+            if type(value) is not int or not 0 < value <= 2147483647:
+                raise UnsupportedCommand(f"TIDAL {name} ID must be a positive integer")
+        if type(sequence) is not int or sequence <= 0:
+            raise UnsupportedCommand("TIDAL request sequence must be a positive integer")
+        arg_xml = "".join(f'<arg name="{name}">{escape(value)}</arg>' for name, value in args)
         return await self.rest.post_json(
             f"/api/v1/items/{source_id}/commands",
             {
@@ -623,7 +714,7 @@ class DeviceCommandClient:
                 "tParams": {
                     "ROOMID": room_id,
                     "NAVID": TIDAL_QUEUE_NAVIGATOR_ID,
-                    "SEQ": self._tidal_queue_sequence,
+                    "SEQ": sequence,
                     "LOCALE": "en-US",
                     "ARGS": f"<args>{arg_xml}</args>",
                 },

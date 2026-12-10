@@ -69,6 +69,7 @@ class FakeBrowseMedia:
 
 
 class FakeMediaClass(StrEnum):
+    ALBUM = "album"
     APP = "app"
     CHANNEL = "channel"
     DIRECTORY = "directory"
@@ -76,6 +77,7 @@ class FakeMediaClass(StrEnum):
 
 
 class FakeMediaType(StrEnum):
+    ALBUM = "album"
     APP = "app"
     APPS = "apps"
     CHANNEL = "channel"
@@ -120,6 +122,7 @@ class FakeCommands:
         self.tidal_queue_select = AsyncMock()
         self.tidal_queue_item_action = AsyncMock()
         self.tidal_get_queue = AsyncMock()
+        self.tidal_play_browsed = AsyncMock()
         self.tunein_favorite = AsyncMock()
         self.source_supported = True
         self.off_supported = True
@@ -379,6 +382,86 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             "control4_media_content_id": playlist_item.media_content_id,
             "control4_media_title": "Evening Mix",
         })
+
+    async def test_tidal_tabs_browse_through_the_media_service_and_play_albums(self):
+        from custom_components.control4_advanced.transport.tidal_browse import TidalBrowseItem
+
+        playlist_id = "c2bde5ae-8425-4645-85fb-940765d6ce1a"
+        evening = TidalPlaylist("Miki", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef")
+        self.runtime.tidal_catalogs[22] = (RoomTidalCatalog(22, 1417, 1416, "Miki", (evening,)),)
+        browser = SimpleNamespace(browse=AsyncMock(return_value=(
+            TidalBrowseItem("Playlists Created By Me", None, "users/89112384/playlists", "link", None),
+            TidalBrowseItem("Ann", "TIDAL", playlist_id, "playlist",
+                            "https://resources.tidal.com/images/ddc3953c/640x428.jpg"),
+            TidalBrowseItem("Sister Sweetly", "Big Head Todd and The Monsters", "3241699", "album", None),
+            TidalBrowseItem("Caroline", None, "4076352", "track", None),
+        )))
+        self.runtime.tidal_browser = browser
+        entity = self.media_player.Control4RoomMediaPlayer(self.runtime, self.items[22])
+
+        root = await entity.async_browse_media()
+        tidal = await entity.async_browse_media(
+            self.media_player.TIDAL_ROOT_TYPE, root.children[-1].media_content_id)
+        account = await entity.async_browse_media(
+            self.media_player.TIDAL_ACCOUNT_TYPE, tidal.children[0].media_content_id)
+        self.assertEqual([child.title for child in account.children], [
+            "Library", "TIDAL Masters", "What's New", "Rising", "Discovery", "Playlists",
+            "Genres", "Evening Mix"])
+        library = account.children[0]
+        self.assertEqual(library.media_content_id, "control4_advanced:tidal:22:browse:1417:Library:0::")
+
+        screen = await entity.async_browse_media(library.media_content_type, library.media_content_id)
+        browser.browse.assert_awaited_with(1417, 22, tab="Library", depth=0,
+                                           item_type=None, item_id=None)
+        self.assertEqual([child.title for child in screen.children], [
+            "Playlists Created By Me", "Ann", "Sister Sweetly · Big Head Todd and The Monsters"])
+        link, playlist, album = screen.children
+        self.assertEqual((link.can_expand, link.can_play), (True, False))
+        self.assertEqual(link.media_content_id,
+                         "control4_advanced:tidal:22:browse:1417:Library:1:link:users%2F89112384%2Fplaylists")
+        self.assertEqual((playlist.media_content_type, playlist.thumbnail),
+                         (FakeMediaType.PLAYLIST, "https://resources.tidal.com/images/ddc3953c/640x428.jpg"))
+        self.assertEqual((album.media_content_type, album.can_play), (FakeMediaType.ALBUM, True))
+
+        await entity.async_browse_media(link.media_content_type, link.media_content_id)
+        browser.browse.assert_awaited_with(1417, 22, tab="Library", depth=1,
+                                           item_type="link", item_id="users/89112384/playlists")
+
+        # Browsed albums and playlists start with the driver's programming commands.
+        async def settle_tidal(_room_id):
+            self.state[22].update({"is_on": True, "selected_source_id": 1417})
+
+        self.runtime.transport.sync_device.side_effect = settle_tidal
+        await entity.async_play_media(album.media_content_type, album.media_content_id)
+        self.commands.tidal_play_browsed.assert_awaited_once_with(
+            1416, 22, "album", "3241699", shuffle=False)
+        self.runtime.tidal_shuffle[22] = True
+        await entity.async_play_media(playlist.media_content_type, playlist.media_content_id)
+        self.commands.tidal_play_browsed.assert_awaited_with(
+            1416, 22, "playlist", playlist_id, shuffle=True)
+
+        # Tampered or unknown IDs never reach Control4.
+        for media_type, media_id in (
+            (FakeMediaType.PLAYLIST, album.media_content_id),
+            (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:9999:album:3241699"),
+            (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:1417:album:32416x9"),
+            (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:1417:track:4076352"),
+        ):
+            with self.assertRaises(UnsupportedCommand):
+                await entity.async_play_media(media_type, media_id)
+        self.assertEqual(self.commands.tidal_play_browsed.await_count, 2)
+        browser.browse.reset_mock()
+        for media_id in ("control4_advanced:tidal:22:browse:1417:Settings:0::",
+                         "control4_advanced:tidal:22:browse:1417:Library:1:album:3241699",
+                         "control4_advanced:tidal:22:browse:1417:Library:1:link:a%3Ab"):
+            with self.assertRaises(FakeBrowseError):
+                await entity.async_browse_media(self.media_player.TIDAL_BROWSE_TYPE, media_id)
+        browser.browse.assert_not_awaited()
+
+        # No answer from TIDAL is a browse error, not a crash.
+        browser.browse.side_effect = TimeoutError
+        with self.assertRaises(FakeBrowseError):
+            await entity.async_browse_media(library.media_content_type, library.media_content_id)
 
     async def test_tidal_shuffle_is_remembered_for_the_next_playlist(self):
         evening = TidalPlaylist(

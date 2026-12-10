@@ -43,8 +43,10 @@ from .transport import (
     room_tunein_catalogs,
 )
 from .transport.auth import AuthenticationError, AuthenticationTransportError
+from .transport.commands import TIDAL_QUEUE_NAVIGATOR_ID
 from .transport.rest import DirectorRestError
 from .transport.sources import RoomSource
+from .transport.tidal_browse import TidalBrowser
 from .transport.tidal_queue import RoomTidalQueue
 
 if TYPE_CHECKING:
@@ -68,6 +70,7 @@ class Control4Runtime:
     media_entity_ids: dict[int, str] = field(default_factory=dict)
     tidal_shuffle: dict[int, bool] = field(default_factory=dict)
     tidal_queues: dict[int, RoomTidalQueue] = field(default_factory=dict)
+    tidal_browser: TidalBrowser | None = None
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
@@ -233,6 +236,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                                 commands.register_tidal_playlists(
                                     catalog.protocol_id, room_id, catalog.playlists
                                 )
+        tidal_browser: TidalBrowser | None = None
+        if tidal_catalogs:
+            if not configured_playlists:
+                # Browsed playlists and albums use the same programming commands.
+                try:
+                    await commands.refresh({
+                        catalog.protocol_id
+                        for catalogs in tidal_catalogs.values()
+                        for catalog in catalogs
+                    })
+                except DirectorRestError:
+                    pass
+            tidal_browser = TidalBrowser(commands, TIDAL_QUEUE_NAVIGATOR_ID)
+            transport.events.subscribe(tidal_browser.on_event)
         # TIDAL broadcasts its queue, transport buttons and shuffle state on
         # the media service item; route them to the room media players.
         for source_id in sorted({
@@ -290,6 +307,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             tidal_catalogs=tidal_catalogs,
             tunein_catalogs=tunein_catalogs,
             media_session_coordinator=media_session_coordinator,
+            tidal_browser=tidal_browser,
         )
         try:
             migrate_tidal_playlist_registry_entries(
