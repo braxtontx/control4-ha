@@ -548,6 +548,22 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
         self.assertIsNone(entity.media_duration)
 
+        # Showing Now Playing on the room TV selects the controller's own
+        # output (observed 2026-12-09); the audio source keeps playing.
+        self.items[12] = {
+            "id": 12, "name": "Primary EA-3", "proxy": "controller",
+            "filename": "controller.c4i", "typeName": "device",
+        }
+        self.state[22].update(selected_source_id=12, playing_audio_source_id=1417)
+        self.assertEqual(entity.source, "Listen: Miki")
+        self.assertEqual(entity.media_duration, 240)
+        self.state[22]["playing_audio_source_id"] = 0
+        self.assertIsNone(entity.source)
+        self.assertIsNone(entity.media_duration)
+        self.items[12]["proxy"] = "receiver"
+        self.state[22]["playing_audio_source_id"] = 1417
+        self.assertIsNone(entity.source)
+
         # Feedback applies only while the room plays its TIDAL source.
         self.state[22].update(selected_source_id=346, playing_audio_source_id=0)
         self.assertEqual(entity.state, FakeMediaPlayerState.PLAYING)
@@ -1025,6 +1041,24 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             entity.extra_state_attributes["control4_media_title"],
             "Listen: Wiim",
         )
+
+        # Neither does the TV showing the controller's Now Playing screen.
+        self.items[12] = {
+            "id": 12, "name": "Primary EA-3", "proxy": "controller",
+            "filename": "controller.c4i", "typeName": "device",
+        }
+        await entity._on_event(
+            NormalizedEvent(
+                22,
+                "rest",
+                "snapshot",
+                {"selected_source_id": 12},
+                "2026-10-12T00:00:01Z",
+                True,
+                {},
+            )
+        )
+        self.assertIsNotNone(entity._remembered_media)
 
     async def test_native_join_exposes_confirmed_group_members(self):
         self.items[23] = {

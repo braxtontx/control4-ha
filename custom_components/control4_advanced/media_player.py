@@ -117,6 +117,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                         and not self._is_digital_media_source_id(
                             selected_source_id
                         )
+                        and not self._is_on_screen_source_id(selected_source_id)
                     )
                 ):
                     self._remembered_media = None
@@ -965,10 +966,25 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             None,
         )
 
+    def _is_on_screen_source_id(self, source_device_id: int) -> bool:
+        """Identify the controller's own on-screen output, not a playable source."""
+        item = self.runtime.transport.inventory.items.get(source_device_id)
+        return isinstance(item, dict) and item.get("proxy") == "controller"
+
     def _display_source(self) -> RoomSource | None:
-        """Resolve the source behind Control4's internal Digital Media route."""
+        """Resolve the source behind Digital Media or the on-screen Navigator.
+
+        Showing Control4's Now Playing screen on a room TV selects the
+        controller's own video output while the audio source keeps playing.
+        """
         selected = self._selected_source()
-        if selected is None or not self._is_digital_media_source(selected):
+        if selected is None:
+            selected_id = self.state_data.get("selected_source_id")
+            if type(selected_id) is not int or not self._is_on_screen_source_id(
+                selected_id
+            ):
+                return None
+        elif not self._is_digital_media_source(selected):
             return selected
         playing_id = self.state_data.get("playing_audio_source_id")
         if type(playing_id) is not int or playing_id <= 0:
