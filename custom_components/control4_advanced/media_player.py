@@ -523,6 +523,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             media_content_type=TIDAL_BROWSE_TYPE,
             can_play=False,
             can_expand=True,
+            can_search=True,
             children=self._tidal_search_groups(catalog, words) if words else [],
             children_media_class=MediaClass.DIRECTORY,
         )
@@ -921,6 +922,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             media_content_type=TIDAL_ACCOUNT_TYPE,
             can_play=False,
             can_expand=True,
+            # HA's media browser shows a search box only on folders marked searchable.
+            can_search=browsing,
             children=[
                 BrowseMedia(
                     title=label,

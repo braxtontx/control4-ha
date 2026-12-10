@@ -417,6 +417,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([child.title for child in account.children], [
             "Library", "TIDAL Masters", "What's New", "Rising", "Discovery", "Playlists",
             "Genres", "Search", "Evening Mix"])
+        self.assertTrue(account.can_search)
         library = account.children[0]
         self.assertEqual(library.media_content_id, "control4_advanced:tidal:22:browse:1417:Library:0::")
 
@@ -494,10 +495,12 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
 
         folder_id = "control4_advanced:tidal:22:search:1417"
         empty = await entity.async_browse_media(self.media_player.TIDAL_BROWSE_TYPE, folder_id)
-        self.assertEqual((empty.title, empty.children), ("Search", []))
+        self.assertEqual((empty.title, empty.children, empty.can_search), ("Search", [], True))
 
+        # HA's search box sends the folder it was typed in.
         found = await entity.async_search_media(SimpleNamespace(
-            search_query="  Big   Head Todd ", media_content_type=None, media_content_id=None))
+            search_query="  Big   Head Todd ", media_content_type=self.media_player.TIDAL_BROWSE_TYPE,
+            media_content_id=folder_id))
         self.assertEqual(self.runtime.tidal_search, "Big Head Todd")
         self.assertEqual([group.title for group in found.result],
                          ["Artists", "Albums", "Playlists", "Songs"])
