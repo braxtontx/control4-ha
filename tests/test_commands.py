@@ -380,6 +380,20 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                 await self.commands.tidal_queue_select(*args)
         self.assertFalse(self.rest.sent)
 
+    async def test_tidal_get_queue_asks_for_the_room_queue(self) -> None:
+        await self.commands.tidal_get_queue(216, 10)
+        self.assertEqual(self.rest.sent, [("/api/v1/items/216/commands", {
+            "async": True,
+            "command": "GetQueue",
+            "tParams": {"ROOMID": 10, "NAVID": "control4_advanced", "SEQ": 1,
+                        "LOCALE": "en-US", "ARGS": "<args></args>"},
+        })])
+        self.rest.sent.clear()
+        for args in ((216, 0), (0, 10), ("216", 10)):
+            with self.assertRaises(UnsupportedCommand):
+                await self.commands.tidal_get_queue(*args)
+        self.assertFalse(self.rest.sent)
+
     async def test_tidal_queue_item_actions_send_the_item_ids(self) -> None:
         for action in ("RemoveFromQueue", "TrackRadio", "ArtistRadio"):
             await self.commands.tidal_queue_item_action(216, 10, action, 575, 329604, 6890, 329592)

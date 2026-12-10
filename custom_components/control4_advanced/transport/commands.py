@@ -564,6 +564,15 @@ class DeviceCommandClient:
             source_id, room_id, "QueueSelect", (("idInQ", entry_id),)
         )
 
+    async def tidal_get_queue(self, source_id: int, room_id: int) -> Any:
+        """Ask the TIDAL media service to resend one room's queue.
+
+        Navigator sends GetQueue when it opens Now Playing (Snap One MSP guide).
+        Observed 2026-12-10: the service broadcast QueueChanged with the whole
+        list to the room, then answered with empty data. Nothing changes playback.
+        """
+        return await self._tidal_queue_command(source_id, room_id, "GetQueue", ())
+
     async def tidal_queue_item_action(
         self,
         source_id: int,

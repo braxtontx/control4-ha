@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from enum import IntFlag, StrEnum
 import importlib
@@ -118,6 +119,7 @@ class FakeCommands:
         self.tidal_playlist = AsyncMock()
         self.tidal_queue_select = AsyncMock()
         self.tidal_queue_item_action = AsyncMock()
+        self.tidal_get_queue = AsyncMock()
         self.tunein_favorite = AsyncMock()
         self.source_supported = True
         self.off_supported = True
@@ -473,8 +475,12 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(entity.media_duration)
         self.assertNotIn("control4_up_next", entity.extra_state_attributes)
 
+        # Playing TIDAL without a track list (as after a restart) asks for it
+        # once with GetQueue (observed 2026-12-10); the reply is a QueueChanged.
         await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd", 1))
         await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd", 2))
+        await asyncio.sleep(0)
+        self.commands.tidal_get_queue.assert_awaited_once_with(1417, 22)
         await entity._on_event(tidal_event("QueueChanged", {
             "NowPlayingIndex": 0,
             "List": {"item": [track("One", "3:10", 11), track("Two", "4:00", 12),
@@ -496,6 +502,8 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             {"title": "Three", "artist": "Band", "duration": 120,
              "image": "http://resources.tidal.com/images/Three/320x320.jpg", "entry_id": 13},
         ])
+        await asyncio.sleep(0)
+        self.commands.tidal_get_queue.assert_awaited_once()
 
         # Playing a queued track jumps to its queue entry (observed 2026-12-10);
         # only entries of the room's current TIDAL queue are accepted.

@@ -79,6 +79,9 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         self._volume_confirmation_task: asyncio.Task[None] | None = None
         self._remembered_media: dict[str, Any] | None = None
         self._tidal_queue = RoomTidalQueue()
+        # One GetQueue per stretch of TIDAL playback without a track list.
+        self._tidal_queue_requested = False
+        self._tidal_queue_task: asyncio.Task[None] | None = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -88,6 +91,11 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             self._remove_session = coordinator.subscribe(self._on_session_update)
 
     async def async_will_remove_from_hass(self) -> None:
+        queue_task = self._tidal_queue_task
+        self._tidal_queue_task = None
+        if queue_task is not None:
+            queue_task.cancel()
+            await asyncio.gather(queue_task, return_exceptions=True)
         confirmation_task = self._volume_confirmation_task
         self._volume_confirmation_task = None
         if confirmation_task is not None:
@@ -146,6 +154,36 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                 ):
                     self._clear_pending_mute()
         await super()._on_event(event)
+        self._request_missing_tidal_queue()
+
+    def _request_missing_tidal_queue(self) -> None:
+        """Ask for the track list when this room plays TIDAL without one.
+
+        Director sends the list only when a queue loads or Navigator opens Now
+        Playing, so after a restart a playing room has none; the reply arrives
+        as an ordinary QueueChanged event.
+        """
+        source = self._display_source() if self._room_is_on() else None
+        queue = self._active_tidal_queue()
+        if source is None or queue is None or queue.current is not None:
+            self._tidal_queue_requested = False
+            return
+        if self._tidal_queue_requested or self._tidal_queue_task is not None:
+            return
+        self._tidal_queue_requested = True
+        self._tidal_queue_task = asyncio.create_task(
+            self._async_request_tidal_queue(source.device_id)
+        )
+
+    async def _async_request_tidal_queue(self, source_id: int) -> None:
+        try:
+            await self.runtime.commands.tidal_get_queue(source_id, self.device_id)
+        except Exception:
+            # Feedback only: the list also arrives with the next queue load.
+            pass
+        finally:
+            if self._tidal_queue_task is asyncio.current_task():
+                self._tidal_queue_task = None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
