@@ -51,7 +51,8 @@ class TidalBrowseParsingTests(unittest.TestCase):
             {"title": "Big Head Todd and The Monsters", "id": 15058, "itemType": "artist"},
             {"title": "Jazz", "id": "Jazz", "itemType": "genre",
              "image": "https://example.com/not-tidal.jpg"},
-            {"title": "Caroline", "id": 4076352, "itemType": "track"},
+            {"title": "Caroline", "id": 4076352, "itemType": "track",
+             "artist": "Big Head Todd and The Monsters", "albumId": 4076350},
         ]}})
         self.assertEqual(items, (
             TidalBrowseItem("Playlists Created By Me", None, "users/89112384/playlists", "link", None),
@@ -60,14 +61,19 @@ class TidalBrowseParsingTests(unittest.TestCase):
             TidalBrowseItem("Beautiful World", "Big Head Todd and The Monsters", "4076350", "album", None),
             TidalBrowseItem("Big Head Todd and The Monsters", None, "15058", "artist", None),
             TidalBrowseItem("Jazz", None, "Jazz", "genre", None),
+            TidalBrowseItem("Caroline", "Big Head Todd and The Monsters", "4076352", "track", None),
         ))
+        # Tracks are listed but neither open nor play.
         self.assertEqual([(i.can_expand, i.can_play) for i in items],
-                         [(True, False), (False, True), (False, True), (True, False), (True, False)])
+                         [(True, False), (False, True), (False, True), (True, False), (True, False),
+                          (False, False)])
 
     def test_items_with_bad_ids_or_types_are_dropped(self) -> None:
         items = tidal_browse_items({"List": {"item": [
             {"title": "Bad playlist", "id": "not-a-uuid", "itemType": "playlist"},
             {"title": "Bad album", "id": "4076350x", "itemType": "album"},
+            {"title": "Bad track", "id": "track-1", "itemType": "track"},
+            {"title": "Video", "id": 1234, "itemType": "video"},
             {"title": "Odd link", "id": "../../etc", "itemType": "link"},
             {"title": "Colon", "id": "users:1", "itemType": "link"},
             {"title": "No type", "id": "x"},

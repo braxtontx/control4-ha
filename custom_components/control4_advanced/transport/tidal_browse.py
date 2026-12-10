@@ -15,7 +15,8 @@ subscriber receives. Observed on an EA-3 (2026-12-10):
   Playlists and Genres (plus Settings, which is not browsed here).
 
 Albums and playlists are played with the driver's own SelectAlbum and
-SelectPlaylist programming commands; tracks are not offered.
+SelectPlaylist programming commands. Tracks are listed but cannot be played:
+how the app starts a single track (PlayNow/PlayNext) is still unknown.
 """
 
 from __future__ import annotations
@@ -53,6 +54,8 @@ TIDAL_BROWSE_LINK_SCREENS = {
     "artist": "CollectionScreen",
 }
 TIDAL_BROWSE_PLAYABLE_TYPES = frozenset({"playlist", "album"})
+# Shown for reference only.
+TIDAL_BROWSE_TRACK_TYPE = "track"
 TIDAL_BROWSE_TIMEOUT = 10.0
 MAX_TIDAL_BROWSE_ITEMS = 500
 MAX_TIDAL_BROWSE_DEPTH = 12
@@ -89,7 +92,7 @@ def valid_tidal_browse_id(item_type: str, item_id: Any) -> str | None:
             return str(UUID(item_id))
         except ValueError:
             return None
-    if item_type == "album":
+    if item_type in ("album", TIDAL_BROWSE_TRACK_TYPE):
         return item_id if item_id.isdecimal() and len(item_id) <= 10 else None
     if item_type in TIDAL_BROWSE_LINK_SCREENS:
         return item_id
@@ -119,7 +122,8 @@ def tidal_browse_items(data: Any) -> tuple[TidalBrowseItem, ...] | None:
         result.append(
             TidalBrowseItem(
                 title=title,
-                subtitle=_media_text(item.get("subtitle")),
+                # Track items name their artist instead of a subtitle.
+                subtitle=_media_text(item.get("subtitle")) or _media_text(item.get("artist")),
                 item_id=item_id,
                 item_type=item_type,
                 image_url=_browse_image_url(item.get("image")),

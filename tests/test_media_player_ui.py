@@ -74,6 +74,7 @@ class FakeMediaClass(StrEnum):
     CHANNEL = "channel"
     DIRECTORY = "directory"
     PLAYLIST = "playlist"
+    TRACK = "track"
 
 
 class FakeMediaType(StrEnum):
@@ -82,6 +83,7 @@ class FakeMediaType(StrEnum):
     APPS = "apps"
     CHANNEL = "channel"
     PLAYLIST = "playlist"
+    TRACK = "track"
 
 
 class FakeMediaPlayerFeature(IntFlag):
@@ -394,7 +396,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             TidalBrowseItem("Ann", "TIDAL", playlist_id, "playlist",
                             "https://resources.tidal.com/images/ddc3953c/640x428.jpg"),
             TidalBrowseItem("Sister Sweetly", "Big Head Todd and The Monsters", "3241699", "album", None),
-            TidalBrowseItem("Caroline", None, "4076352", "track", None),
+            TidalBrowseItem("Caroline", "Big Head Todd and The Monsters", "4076352", "track", None),
         )))
         self.runtime.tidal_browser = browser
         entity = self.media_player.Control4RoomMediaPlayer(self.runtime, self.items[22])
@@ -414,8 +416,11 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         browser.browse.assert_awaited_with(1417, 22, tab="Library", depth=0,
                                            item_type=None, item_id=None)
         self.assertEqual([child.title for child in screen.children], [
-            "Playlists Created By Me", "Ann", "Sister Sweetly · Big Head Todd and The Monsters"])
-        link, playlist, album = screen.children
+            "Playlists Created By Me", "Ann", "Sister Sweetly · Big Head Todd and The Monsters",
+            "Caroline · Big Head Todd and The Monsters"])
+        link, playlist, album, track = screen.children
+        self.assertEqual((track.media_content_type, track.can_play, track.can_expand),
+                         (FakeMediaType.TRACK, False, False))
         self.assertEqual((link.can_expand, link.can_play), (True, False))
         self.assertEqual(link.media_content_id,
                          "control4_advanced:tidal:22:browse:1417:Library:1:link:users%2F89112384%2Fplaylists")
@@ -435,6 +440,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         await entity.async_play_media(album.media_content_type, album.media_content_id)
         self.commands.tidal_play_browsed.assert_awaited_once_with(
             1416, 22, "album", "3241699", shuffle=False)
+        self.assertEqual(entity.extra_state_attributes["control4_media_title"], "Sister Sweetly")
         self.runtime.tidal_shuffle[22] = True
         await entity.async_play_media(playlist.media_content_type, playlist.media_content_id)
         self.commands.tidal_play_browsed.assert_awaited_with(
@@ -446,6 +452,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:9999:album:3241699"),
             (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:1417:album:32416x9"),
             (FakeMediaType.ALBUM, "control4_advanced:tidal:22:item:1417:track:4076352"),
+            (FakeMediaType.TRACK, track.media_content_id),
         ):
             with self.assertRaises(UnsupportedCommand):
                 await entity.async_play_media(media_type, media_id)

@@ -34,6 +34,7 @@ from .transport.tidal_browse import (
     MAX_TIDAL_BROWSE_DEPTH,
     TIDAL_BROWSE_LINK_SCREENS,
     TIDAL_BROWSE_TABS,
+    TIDAL_BROWSE_TRACK_TYPE,
     TidalBrowseItem,
     TidalBrowser,
     valid_tidal_browse_id,
@@ -51,6 +52,7 @@ TUNEIN_ROOT_TYPE = "control4_tunein"
 TUNEIN_SOURCE_TYPE = "control4_tunein_source"
 TIDAL_QUEUE_ITEM_TYPE = "control4_tidal_queue_item"
 TIDAL_BROWSE_TYPE = "control4_tidal_browse"
+MAX_TIDAL_BROWSE_TITLES = 2000
 # play_media types for the queue item's other actions; the media ID is its entry ID.
 TIDAL_QUEUE_ACTION_TYPES = {
     "control4_tidal_queue_remove": "RemoveFromQueue",
@@ -93,6 +95,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         # One GetQueue per stretch of TIDAL playback without a track list.
         self._tidal_queue_requested = False
         self._tidal_queue_task: asyncio.Task[None] | None = None
+        # Names of browsed albums and playlists, so a played one is shown by name.
+        self._tidal_browse_titles: dict[str, str] = {}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -481,12 +485,27 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
     def _tidal_browse_child(
         self, catalog: RoomTidalCatalog, tab: str, depth: int, item: TidalBrowseItem
     ) -> BrowseMedia:
+        if item.item_type == TIDAL_BROWSE_TRACK_TYPE:
+            return BrowseMedia(
+                title=f"{item.title} · {item.subtitle}" if item.subtitle else item.title,
+                media_class=MediaClass.TRACK,
+                media_content_id=self._tidal_item_id(catalog, item),
+                media_content_type=MediaType.TRACK,
+                can_play=False,
+                can_expand=False,
+                thumbnail=item.image_url,
+            )
         if item.can_play:
             album = item.item_type == "album"
+            media_id = self._tidal_item_id(catalog, item)
+            if media_id not in self._tidal_browse_titles:
+                while len(self._tidal_browse_titles) >= MAX_TIDAL_BROWSE_TITLES:
+                    del self._tidal_browse_titles[next(iter(self._tidal_browse_titles))]
+                self._tidal_browse_titles[media_id] = item.title
             return BrowseMedia(
                 title=f"{item.title} · {item.subtitle}" if album and item.subtitle else item.title,
                 media_class=MediaClass.ALBUM if album else MediaClass.PLAYLIST,
-                media_content_id=self._tidal_item_id(catalog, item),
+                media_content_id=media_id,
                 media_content_type=MediaType.ALBUM if album else MediaType.PLAYLIST,
                 can_play=True,
                 can_expand=False,
@@ -529,7 +548,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             children=[
                 self._tidal_browse_child(catalog, tab, depth, item)
                 for item in items
-                if item.can_play or item.can_expand
+                if item.can_play or item.can_expand or item.item_type == TIDAL_BROWSE_TRACK_TYPE
             ],
             children_media_class=MediaClass.DIRECTORY,
         )
@@ -857,7 +876,12 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                 shuffle=self.runtime.tidal_shuffle.get(self.device_id, False),
             )
             await self._confirm_media_source(catalog.source_id)
-            self._remember_media(media_type, media_id, catalog.source_name, catalog.source_id)
+            self._remember_media(
+                media_type,
+                media_id,
+                self._tidal_browse_titles.get(media_id, catalog.source_name),
+                catalog.source_id,
+            )
             return
         if media_type == SOURCE_TYPE:
             source = self._source_for_media_id(media_id)
