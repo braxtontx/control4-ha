@@ -726,11 +726,14 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             (1, 3),
         )
         self.assertEqual(attributes["control4_queue_entry_id"], 11)
+        self.assertEqual(attributes["control4_tidal_track_id"], 1100)
         self.assertEqual(attributes["control4_up_next"], [
             {"title": "Two", "artist": "Band", "duration": 240,
-             "image": "http://resources.tidal.com/images/Two/320x320.jpg", "entry_id": 12},
+             "image": "http://resources.tidal.com/images/Two/320x320.jpg", "entry_id": 12,
+             "track_id": 1200},
             {"title": "Three", "artist": "Band", "duration": 120,
-             "image": "http://resources.tidal.com/images/Three/320x320.jpg", "entry_id": 13},
+             "image": "http://resources.tidal.com/images/Three/320x320.jpg", "entry_id": 13,
+             "track_id": 1300},
         ])
         await asyncio.sleep(0)
         self.commands.tidal_get_queue.assert_awaited_once()

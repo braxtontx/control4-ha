@@ -237,6 +237,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                     "control4_queue_length": len(queue.items),
                     # The playing song's entry, for its track/artist radio.
                     "control4_queue_entry_id": queue.current.entry_id,
+                    # TIDAL's own track ID (the same as TIDAL's apps and API use).
+                    "control4_tidal_track_id": queue.current.track_id,
                     "control4_up_next": [
                         {
                             "title": item.title,
@@ -244,6 +246,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                             "duration": item.duration,
                             "image": item.image_url,
                             "entry_id": item.entry_id,
+                            "track_id": item.track_id,
                         }
                         for item in queue.up_next(TIDAL_UP_NEXT_COUNT)
                     ],

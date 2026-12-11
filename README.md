@@ -192,9 +192,11 @@ While a room plays TIDAL, the media player shows:
   time, so the position starts when a track change is observed and may drift
   after a pause. It is unknown until the first track change after a restart.
 - Attributes `control4_queue_position`, `control4_queue_length`,
-  `control4_queue_entry_id` (the playing track's queue entry) and
-  `control4_up_next`: up to 50 upcoming tracks, each with `title`, `artist`,
-  `duration`, `image` and `entry_id`. `control4_up_next` is not recorded.
+  `control4_queue_entry_id` (the playing track's queue entry),
+  `control4_tidal_track_id` (the playing track's TIDAL track ID, the same ID
+  TIDAL's apps and API use) and `control4_up_next`: up to 50 upcoming tracks,
+  each with `title`, `artist`, `duration`, `image`, `entry_id` and `track_id`.
+  `control4_up_next` is not recorded.
 
 The track list arrives when a queue loads or the Control4 app shows it. If a
 room is already playing TIDAL when Home Assistant starts, the integration asks
