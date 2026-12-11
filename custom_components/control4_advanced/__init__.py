@@ -204,6 +204,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         tidal_catalogs = room_tidal_catalogs(
             media_sources, transport.inventory.items, configured_playlists
         )
+        refreshed_ids: set[int] = set()
         if configured_playlists:
             protocol_ids = {
                 catalog.protocol_id
@@ -212,6 +213,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if catalog.playlists
             }
             if protocol_ids:
+                refreshed_ids = protocol_ids
                 try:
                     await commands.refresh(protocol_ids)
                 except DirectorRestError:
@@ -240,14 +242,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                                 )
         tidal_browser: TidalBrowser | None = None
         if tidal_catalogs:
-            if not configured_playlists:
-                # Browsed playlists and albums use the same programming commands.
+            # Browsed playlists and albums use the same programming commands,
+            # also on accounts without configured playlists.
+            browse_ids = {
+                catalog.protocol_id
+                for catalogs in tidal_catalogs.values()
+                for catalog in catalogs
+            } - refreshed_ids
+            if browse_ids:
                 try:
-                    await commands.refresh({
-                        catalog.protocol_id
-                        for catalogs in tidal_catalogs.values()
-                        for catalog in catalogs
-                    })
+                    await commands.refresh(browse_ids)
                 except DirectorRestError:
                     pass
             tidal_browser = TidalBrowser(commands, TIDAL_QUEUE_NAVIGATOR_ID)

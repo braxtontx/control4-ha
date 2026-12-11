@@ -55,6 +55,7 @@ class TidalQueueEventTests(unittest.TestCase):
             {"title": "", "duration": "3:00"},
             "not a track",
             track("Bad Length", "3:75"),
+            dict(track("x", "2:00"), title=1999),
         ]))
         self.assertEqual(update.rooms, frozenset({22}))
         self.assertEqual(update.index, 0)
@@ -63,7 +64,13 @@ class TidalQueueEventTests(unittest.TestCase):
                            "http://resources.tidal.com/images/abcd/320x320.jpg"),
             TidalQueueItem("Second Song", "Band", "Live", 3723,
                            "http://resources.tidal.com/images/ef01/320x320.jpg"),
+            # Unreadable entries keep their place so NowPlayingIndex stays right.
+            TidalQueueItem(None, None, None, 180, None),
+            TidalQueueItem(None, None, None, None, None),
             TidalQueueItem("Bad Length", "Band", "Live", None,
+                           "http://resources.tidal.com/images/abcd/320x320.jpg"),
+            # Numeric titles arrive as JSON numbers.
+            TidalQueueItem("1999", "Band", "Live", 120,
                            "http://resources.tidal.com/images/abcd/320x320.jpg"),
         ))
 

@@ -463,6 +463,12 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             await self.commands.tidal_play_browsed(97, 10, "album", "3241699", shuffle="yes")
         self.assertFalse(self.rest.sent)
 
+    async def test_browsed_play_falls_back_to_unshuffled_without_on(self) -> None:
+        await self.commands.tidal_play_browsed(
+            95, 10, "playlist", "21234567-89ab-cdef-0123-456789abcdef", shuffle=True
+        )
+        self.assertEqual(self.rest.sent[0][1]["params"]["Shuffle"], "Off")
+
     async def test_tidal_get_queue_asks_for_the_room_queue(self) -> None:
         await self.commands.tidal_get_queue(216, 10)
         self.assertEqual(self.rest.sent, [("/api/v1/items/216/commands", {

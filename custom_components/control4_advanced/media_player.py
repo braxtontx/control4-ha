@@ -388,9 +388,9 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         return queue.position_at
 
     def _tidal_shuffle_ready(self) -> bool:
+        # Configured and browsed playlists both start with SelectPlaylist.
         return any(
-            catalog.playlists
-            and self.runtime.commands.supports_tidal_shuffle(catalog.protocol_id)
+            self.runtime.commands.supports_tidal_shuffle(catalog.protocol_id)
             for catalog in self._tidal_catalogs()
         )
 
@@ -590,7 +590,13 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         catalogs = self._tidal_catalogs()
         if words is None or self._tidal_browser() is None or not catalogs:
             raise BrowseError("TIDAL search needs 1 to 60 characters")
-        catalog = self._catalog_for_media_id(query.media_content_id or "") or catalogs[0]
+        media_id = query.media_content_id or ""
+        searched = self._parse_tidal_search_id(media_id)
+        catalog = (
+            self._catalog_for_media_id(media_id)
+            or (searched[0] if searched is not None else None)
+            or catalogs[0]
+        )
         self.runtime.tidal_search = words
         return SearchMedia(result=self._tidal_search_groups(catalog, words))
 
@@ -653,7 +659,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             ),
             media_content_type=TIDAL_BROWSE_TYPE,
             can_play=False,
-            can_expand=True,
+            can_expand=depth < MAX_TIDAL_BROWSE_DEPTH,
             thumbnail=item.image_url,
         )
 

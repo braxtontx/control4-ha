@@ -549,6 +549,33 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             await entity.async_browse_media(
                 self.media_player.TIDAL_BROWSE_TYPE, folder.children[0].media_content_id)
 
+    async def test_tidal_search_uses_the_account_it_was_typed_in(self):
+        self.runtime.tidal_catalogs[22] = (
+            RoomTidalCatalog(22, 1417, 1416, "Miki", ()),
+            RoomTidalCatalog(22, 1517, 1516, "Ann", ()),
+        )
+        self.runtime.tidal_browser = SimpleNamespace(browse=AsyncMock(), search=AsyncMock())
+        entity = self.media_player.Control4RoomMediaPlayer(self.runtime, self.items[22])
+        found = await entity.async_search_media(SimpleNamespace(
+            search_query="Todd", media_content_type=self.media_player.TIDAL_BROWSE_TYPE,
+            media_content_id="control4_advanced:tidal:22:search:1517"))
+        self.assertEqual(found.result[0].media_content_id,
+                         "control4_advanced:tidal:22:search:1517:artists:Todd")
+
+    async def test_tidal_links_stop_expanding_at_the_depth_limit(self):
+        from custom_components.control4_advanced.transport.tidal_browse import (
+            MAX_TIDAL_BROWSE_DEPTH, TidalBrowseItem)
+
+        self.runtime.tidal_catalogs[22] = (RoomTidalCatalog(22, 1417, 1416, "Miki", ()),)
+        self.runtime.tidal_browser = SimpleNamespace(browse=AsyncMock(return_value=(
+            TidalBrowseItem("More", None, "users/12345678/more", "link", None),)))
+        entity = self.media_player.Control4RoomMediaPlayer(self.runtime, self.items[22])
+        prefix = "control4_advanced:tidal:22:browse:1417:Library:"
+        for depth, expands in ((MAX_TIDAL_BROWSE_DEPTH - 1, True), (MAX_TIDAL_BROWSE_DEPTH, False)):
+            screen = await entity.async_browse_media(
+                self.media_player.TIDAL_BROWSE_TYPE, f"{prefix}{depth}:link:users%2F12345678%2Fx")
+            self.assertEqual(screen.children[0].can_expand, expands)
+
     async def test_tidal_shuffle_is_remembered_for_the_next_playlist(self):
         evening = TidalPlaylist(
             "Miki", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"
@@ -580,17 +607,18 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             1416, 22, evening, shuffle=True
         )
 
-    async def test_tidal_shuffle_needs_playlists_and_advertised_on(self):
+    async def test_tidal_shuffle_needs_advertised_on(self):
         evening = TidalPlaylist(
             "Miki", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef"
         )
         entity = self.media_player.Control4RoomMediaPlayer(
             self.runtime, self.items[22]
         )
+        # Browsed playlists use SelectPlaylist too, so no configured playlist is needed.
         self.runtime.tidal_catalogs[22] = (
             RoomTidalCatalog(22, 1417, 1416, "Miki", ()),
         )
-        self.assertFalse(
+        self.assertTrue(
             entity.supported_features & FakeMediaPlayerFeature.SHUFFLE_SET
         )
         self.runtime.tidal_catalogs[22] = (

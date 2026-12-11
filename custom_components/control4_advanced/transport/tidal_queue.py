@@ -40,7 +40,7 @@ _DURATION = re.compile(r"(?:(\d{1,2}):)?(\d{1,3}):(\d{2})")
 class TidalQueueItem:
     """One validated track from a TIDAL ``QueueChanged`` list."""
 
-    title: str
+    title: str | None
     artist: str | None
     album: str | None
     duration: int | None
@@ -108,14 +108,17 @@ def _queue_items(value: Any) -> tuple[TidalQueueItem, ...] | None:
         return None
     result: list[TidalQueueItem] = []
     for item in items[:MAX_TIDAL_QUEUE_ITEMS]:
+        # Keep every entry, even an unreadable one, so NowPlayingIndex still
+        # points at the right track.
         if not isinstance(item, Mapping):
-            continue
-        title = _media_text(item.get("title"))
-        if title is None:
-            continue
+            item = {}
+        title = item.get("title")
+        # Titles such as "1999" arrive as JSON numbers.
+        if type(title) is int:
+            title = str(title)
         result.append(
             TidalQueueItem(
-                title=title,
+                title=_media_text(title),
                 artist=_media_text(item.get("artist")),
                 album=_media_text(item.get("album")),
                 duration=_duration_seconds(item.get("duration")),

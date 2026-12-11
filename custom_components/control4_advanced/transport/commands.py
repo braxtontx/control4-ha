@@ -595,6 +595,10 @@ class DeviceCommandClient:
         if type(shuffle) is not bool:
             raise UnsupportedCommand("TIDAL shuffle must be true or false")
         shuffle_value = self._tidal_shuffle_value(protocol_id, shuffle, command)
+        if shuffle_value is None and shuffle:
+            # The room's shuffle choice follows SelectPlaylist; play unshuffled
+            # when this command does not advertise On.
+            shuffle_value = self._tidal_shuffle_value(protocol_id, False, command)
         if shuffle_value is None:
             raise UnsupportedCommand("Director did not advertise a compatible TIDAL command")
         return await self.rest.post_json(
