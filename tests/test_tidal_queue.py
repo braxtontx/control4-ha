@@ -89,13 +89,15 @@ class TidalQueueEventTests(unittest.TestCase):
     def test_dashboard_buttons_report_transport_and_shuffle(self) -> None:
         playing = tidal_queue_update(dashboard("ShuffleOff SkipRev Pause SkipFwd RepeatOn"))
         self.assertEqual(
-            (playing.queue_id, playing.playing, playing.shuffle), (10012, True, True)
+            (playing.queue_id, playing.playing, playing.shuffle, playing.repeat),
+            (10012, True, True, False),
         )
-        paused = tidal_queue_update(dashboard("ShuffleOn SkipRev Play SkipFwd RepeatOn"))
-        self.assertEqual((paused.playing, paused.shuffle), (False, False))
+        paused = tidal_queue_update(dashboard("ShuffleOn SkipRev Play SkipFwd RepeatOff"))
+        self.assertEqual((paused.playing, paused.shuffle, paused.repeat), (False, False, True))
         unknown = tidal_queue_update(dashboard("SkipRev SkipFwd", queue_id="x"))
         self.assertEqual(
-            (unknown.queue_id, unknown.playing, unknown.shuffle), (None, None, None)
+            (unknown.queue_id, unknown.playing, unknown.shuffle, unknown.repeat),
+            (None, None, None, None),
         )
 
     def test_rooms_and_unrelated_events(self) -> None:
@@ -132,6 +134,12 @@ class RoomTidalQueueTests(unittest.TestCase):
         self.assertEqual((state.position, state.position_at), (0.0, T0))
         self.assertEqual([item.title for item in state.up_next(5)], ["Two", "Three"])
         self.assertIs(state.shuffle, True)
+        self.assertIsNone(state.repeat)
+        state = self.apply(state, dashboard("ShuffleOff SkipRev Pause SkipFwd RepeatOff", queue_id=10012))
+        self.assertIs(state.repeat, True)
+        # Buttons without a Repeat entry leave it as it was.
+        state = self.apply(state, dashboard("ShuffleOff SkipRev Pause SkipFwd", queue_id=10012))
+        self.assertIs(state.repeat, True)
 
         # A repeated index is not a new track.
         state = self.apply(state, queue(0), seconds=3)

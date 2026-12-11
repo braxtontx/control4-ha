@@ -646,6 +646,15 @@ class DeviceCommandClient:
             source_id, room_id, "QueueSelect", (("idInQ", entry_id),)
         )
 
+    async def tidal_toggle_repeat(self, source_id: int, room_id: int) -> Any:
+        """Flip repeat for one room's TIDAL queue, as the app's Repeat button does.
+
+        Snap One's MSP guide gives the RepeatOn/RepeatOff dashboard buttons the
+        command ToggleRepeat. Observed 2026-12-11: empty data, then
+        DashboardChanged with the other Repeat button.
+        """
+        return await self._tidal_queue_command(source_id, room_id, "ToggleRepeat", ())
+
     async def tidal_get_queue(self, source_id: int, room_id: int) -> Any:
         """Ask the TIDAL media service to resend one room's queue.
 

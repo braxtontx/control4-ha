@@ -8,7 +8,9 @@ that play it. Observed on a Core controller (2026-12-08/09):
   shuffled). Later messages carry only the index.
 * ``DashboardChanged`` lists the transport buttons the app should show:
   ``Pause`` while playing, ``Play`` while paused, ``ShuffleOff`` while shuffled
-  and ``ShuffleOn`` while not, plus the ``QueueId``.
+  and ``ShuffleOn`` while not, ``RepeatOff`` while repeating and ``RepeatOn``
+  while not (2026-12-11: ToggleRepeat flipped RepeatOff to RepeatOn; the queue's
+  own ``repeat_on`` stayed false throughout), plus the ``QueueId``.
 * ``ProgressChanged`` always reported zero offset and length, so playback
   position is estimated from track changes and the queued track durations.
 * Each ``List`` item carries ``idInQ``, its queue entry ID, and the default
@@ -61,6 +63,7 @@ class TidalQueueUpdate:
     items: tuple[TidalQueueItem, ...] | None = None
     playing: bool | None = None
     shuffle: bool | None = None
+    repeat: bool | None = None
 
 
 def _duration_seconds(value: Any) -> int | None:
@@ -179,6 +182,7 @@ def tidal_queue_update(raw: Any) -> TidalQueueUpdate | None:
             queue_id=queue_id if type(queue_id) is int else None,
             playing=True if "Pause" in tokens else False if "Play" in tokens else None,
             shuffle=True if "ShuffleOff" in tokens else False if "ShuffleOn" in tokens else None,
+            repeat=True if "RepeatOff" in tokens else False if "RepeatOn" in tokens else None,
         )
     return None
 
@@ -197,6 +201,7 @@ class RoomTidalQueue:
     items: tuple[TidalQueueItem, ...] = ()
     playing: bool | None = None
     shuffle: bool | None = None
+    repeat: bool | None = None
     position: float | None = None
     position_at: datetime | None = None
     new_queue: bool = False
@@ -230,6 +235,8 @@ class RoomTidalQueue:
             )
         if update.shuffle is not None:
             state = replace(state, shuffle=update.shuffle)
+        if update.repeat is not None:
+            state = replace(state, repeat=update.repeat)
         if update.playing is not None and update.playing != state.playing:
             # Freeze the estimate on pause and restart the clock on resume.
             state = replace(

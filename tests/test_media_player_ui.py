@@ -105,7 +105,14 @@ class FakeMediaPlayerFeature(IntFlag):
     BROWSE_MEDIA = 1024
     PLAY_MEDIA = 2048
     SHUFFLE_SET = 4096
+    REPEAT_SET = 262144
     SEARCH_MEDIA = 4194304
+
+
+class FakeRepeatMode(StrEnum):
+    ALL = "all"
+    OFF = "off"
+    ONE = "one"
 
 
 class FakeMediaPlayerState(StrEnum):
@@ -130,6 +137,7 @@ class FakeCommands:
         self.tidal_queue_select = AsyncMock()
         self.tidal_queue_item_action = AsyncMock()
         self.tidal_get_queue = AsyncMock()
+        self.tidal_toggle_repeat = AsyncMock()
         self.tidal_play_browsed = AsyncMock()
         self.tunein_favorite = AsyncMock()
         self.source_supported = True
@@ -204,6 +212,7 @@ def ha_stub_modules():
     media.MediaPlayerEntityFeature = FakeMediaPlayerFeature
     media.MediaPlayerState = FakeMediaPlayerState
     media.MediaType = FakeMediaType
+    media.RepeatMode = FakeRepeatMode
     media.SearchMedia = FakeSearchMedia
     media.SearchMediaQuery = SimpleNamespace
     modules["homeassistant.config_entries"].ConfigEntry = type("ConfigEntry", (), {})
@@ -652,6 +661,24 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(entity.media_position_updated_at)
         attributes = entity.extra_state_attributes
         self.assertIs(attributes["control4_tidal_shuffle_active"], True)
+
+        # Repeat follows the app's Repeat button; set it only flips when it must.
+        self.assertIsNone(entity.repeat)
+        self.assertFalse(entity.supported_features & FakeMediaPlayerFeature.REPEAT_SET)
+        await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd RepeatOn", 2))
+        self.assertEqual(entity.repeat, FakeRepeatMode.OFF)
+        self.assertTrue(entity.supported_features & FakeMediaPlayerFeature.REPEAT_SET)
+        await entity.async_set_repeat(FakeRepeatMode.OFF)
+        self.commands.tidal_toggle_repeat.assert_not_awaited()
+        await entity.async_set_repeat(FakeRepeatMode.ALL)
+        self.commands.tidal_toggle_repeat.assert_awaited_once_with(1417, 22)
+        with self.assertRaises(sys.modules["homeassistant.exceptions"].HomeAssistantError):
+            await entity.async_set_repeat(FakeRepeatMode.ONE)
+        await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd RepeatOff", 2))
+        self.assertEqual(entity.repeat, FakeRepeatMode.ALL)
+        await entity.async_set_repeat(FakeRepeatMode.ALL)
+        self.commands.tidal_toggle_repeat.assert_awaited_once()
+
         self.assertEqual(
             (attributes["control4_queue_position"], attributes["control4_queue_length"]),
             (1, 3),

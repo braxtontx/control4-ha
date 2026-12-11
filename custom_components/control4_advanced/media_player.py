@@ -17,6 +17,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    RepeatMode,
     SearchMedia,
     SearchMediaQuery,
 )
@@ -284,6 +285,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             features |= MediaPlayerEntityFeature.GROUPING
         if self._tidal_shuffle_ready():
             features |= MediaPlayerEntityFeature.SHUFFLE_SET
+        if self.repeat is not None:
+            features |= MediaPlayerEntityFeature.REPEAT_SET
         if (
             self._playable_sources()
             or self._tidal_catalogs()
@@ -406,6 +409,26 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
             raise UnsupportedCommand("TIDAL shuffle is not advertised for this room")
         self.runtime.tidal_shuffle[self.device_id] = shuffle
         self.async_write_ha_state()
+
+    @property
+    def repeat(self) -> RepeatMode | None:
+        """TIDAL repeat for the room's queue, from the app's Repeat button."""
+        queue = self._active_tidal_queue()
+        if queue is None or queue.repeat is None:
+            return None
+        return RepeatMode.ALL if queue.repeat else RepeatMode.OFF
+
+    async def async_set_repeat(self, repeat: RepeatMode) -> None:
+        """Turn TIDAL repeat on or off; TIDAL offers no single-track repeat."""
+        queue = self._active_tidal_queue()
+        source = self._display_source()
+        if queue is None or queue.repeat is None or source is None:
+            raise UnsupportedCommand("TIDAL repeat is not available for this room")
+        if repeat not in (RepeatMode.OFF, RepeatMode.ALL):
+            raise HomeAssistantError("TIDAL repeat is only on or off")
+        # ToggleRepeat flips; send it only when the state must change.
+        if (repeat == RepeatMode.ALL) != queue.repeat:
+            await self.runtime.commands.tidal_toggle_repeat(source.device_id, self.device_id)
 
     def _tidal_root_id(self) -> str:
         return f"control4_advanced:tidal:{self.device_id}"

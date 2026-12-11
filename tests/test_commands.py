@@ -389,6 +389,20 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                 await self.commands.tidal_queue_select(*args)
         self.assertFalse(self.rest.sent)
 
+    async def test_tidal_toggle_repeat_sends_the_dashboard_command(self) -> None:
+        await self.commands.tidal_toggle_repeat(216, 10)
+        self.assertEqual(self.rest.sent, [("/api/v1/items/216/commands", {
+            "async": True,
+            "command": "ToggleRepeat",
+            "tParams": {"ROOMID": 10, "NAVID": "control4_advanced", "SEQ": 1,
+                        "LOCALE": "en-US", "ARGS": "<args></args>"},
+        })])
+        self.rest.sent.clear()
+        for args in ((216, 0), (0, 10), (True, 10)):
+            with self.assertRaises(UnsupportedCommand):
+                await self.commands.tidal_toggle_repeat(*args)
+        self.assertFalse(self.rest.sent)
+
     async def test_tidal_browse_sends_the_navigator_screen_request(self) -> None:
         sequence = self.commands.next_tidal_sequence()
         await self.commands.tidal_browse(216, 10, sequence, (
