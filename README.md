@@ -177,8 +177,9 @@ events it broadcasts to every room. They were worked out on an EA-3 controller
   when the integration reloads. The `control4_tidal_shuffle_active` attribute
   shows whether the playing queue is shuffled.
 - **Repeat**: the media player's repeat control turns TIDAL repeat on or off
-  (`all` or `off`; TIDAL has no single-track repeat). It follows the Control4
-  app's Repeat button, so a change made in either place shows in both.
+  (`all` or `off`). TIDAL has no single-track repeat, so `one` switches to the
+  other state; HA's repeat button keeps toggling. It follows the Control4 app's
+  Repeat button, so a change made in either place shows in both.
 
 ### Playback feedback and the queue
 

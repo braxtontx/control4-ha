@@ -424,7 +424,12 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
         source = self._display_source()
         if queue is None or queue.repeat is None or source is None:
             raise UnsupportedCommand("TIDAL repeat is not available for this room")
-        if repeat not in (RepeatMode.OFF, RepeatMode.ALL):
+        if repeat == RepeatMode.ONE:
+            # TIDAL has no single-track repeat. HA's repeat button steps
+            # off -> all -> one -> off, so treat "one" as the next step: off
+            # while repeat is on, on while it is off.
+            repeat = RepeatMode.OFF if queue.repeat else RepeatMode.ALL
+        elif repeat not in (RepeatMode.OFF, RepeatMode.ALL):
             raise HomeAssistantError("TIDAL repeat is only on or off")
         # ToggleRepeat flips; send it only when the state must change.
         if (repeat == RepeatMode.ALL) != queue.repeat:

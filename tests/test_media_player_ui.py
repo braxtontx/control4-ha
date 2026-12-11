@@ -701,11 +701,17 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         await entity.async_set_repeat(FakeRepeatMode.ALL)
         self.commands.tidal_toggle_repeat.assert_awaited_once_with(1417, 22)
         with self.assertRaises(sys.modules["homeassistant.exceptions"].HomeAssistantError):
-            await entity.async_set_repeat(FakeRepeatMode.ONE)
+            await entity.async_set_repeat("sometimes")
         await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd RepeatOff", 2))
         self.assertEqual(entity.repeat, FakeRepeatMode.ALL)
         await entity.async_set_repeat(FakeRepeatMode.ALL)
         self.commands.tidal_toggle_repeat.assert_awaited_once()
+        # HA's repeat button sends "one" after "all": that turns repeat off.
+        await entity.async_set_repeat(FakeRepeatMode.ONE)
+        self.assertEqual(self.commands.tidal_toggle_repeat.await_count, 2)
+        await entity._on_event(dashboard("ShuffleOff SkipRev Pause SkipFwd RepeatOn", 2))
+        await entity.async_set_repeat(FakeRepeatMode.ONE)
+        self.assertEqual(self.commands.tidal_toggle_repeat.await_count, 3)
 
         self.assertEqual(
             (attributes["control4_queue_position"], attributes["control4_queue_length"]),
