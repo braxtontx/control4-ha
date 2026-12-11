@@ -403,6 +403,16 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                 await self.commands.tidal_toggle_repeat(*args)
         self.assertFalse(self.rest.sent)
 
+    async def test_tidal_toggle_shuffle_sends_the_dashboard_command(self) -> None:
+        await self.commands.tidal_toggle_shuffle(216, 10)
+        self.assertEqual(self.rest.sent[0][1]["command"], "ToggleShuffle")
+        self.assertEqual(self.rest.sent[0][1]["tParams"]["ARGS"], "<args></args>")
+        self.rest.sent.clear()
+        for args in ((216, 0), (0, 10)):
+            with self.assertRaises(UnsupportedCommand):
+                await self.commands.tidal_toggle_shuffle(*args)
+        self.assertFalse(self.rest.sent)
+
     async def test_tidal_browse_sends_the_navigator_screen_request(self) -> None:
         sequence = self.commands.next_tidal_sequence()
         await self.commands.tidal_browse(216, 10, sequence, (

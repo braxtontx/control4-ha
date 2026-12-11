@@ -172,10 +172,12 @@ events it broadcasts to every room. They were worked out on an EA-3 controller
 
 ### Shuffle and repeat
 
-- **Shuffle** (when the driver advertises it): applies to the next TIDAL
-  playlist or album started from Home Assistant in that room, and resets to off
-  when the integration reloads. The `control4_tidal_shuffle_active` attribute
-  shows whether the playing queue is shuffled.
+- **Shuffle**: while a room plays TIDAL, the media player's shuffle control
+  shows and changes the playing queue's shuffle, like the Control4 app's
+  Shuffle button (`control4_tidal_shuffle_active` shows it too). When the
+  driver advertises shuffle for its play commands, the choice also applies to
+  the next TIDAL playlist or album started from Home Assistant in that room; it
+  resets to off when the integration reloads.
 - **Repeat**: the media player's repeat control turns TIDAL repeat on or off
   (`all` or `off`). TIDAL has no single-track repeat, so `one` switches to the
   other state; HA's repeat button keeps toggling. It follows the Control4 app's

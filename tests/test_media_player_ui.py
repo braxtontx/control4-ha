@@ -138,6 +138,7 @@ class FakeCommands:
         self.tidal_queue_item_action = AsyncMock()
         self.tidal_get_queue = AsyncMock()
         self.tidal_toggle_repeat = AsyncMock()
+        self.tidal_toggle_shuffle = AsyncMock()
         self.tidal_play_browsed = AsyncMock()
         self.tunein_favorite = AsyncMock()
         self.source_supported = True
@@ -706,6 +707,13 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entity.repeat, FakeRepeatMode.ALL)
         await entity.async_set_repeat(FakeRepeatMode.ALL)
         self.commands.tidal_toggle_repeat.assert_awaited_once()
+        # While TIDAL plays, shuffle is the queue's own and flips it only when it must.
+        self.assertIs(entity.shuffle, True)
+        self.assertTrue(entity.supported_features & FakeMediaPlayerFeature.SHUFFLE_SET)
+        await entity.async_set_shuffle(True)
+        self.commands.tidal_toggle_shuffle.assert_not_awaited()
+        await entity.async_set_shuffle(False)
+        self.commands.tidal_toggle_shuffle.assert_awaited_once_with(1417, 22)
         # HA's repeat button sends "one" after "all": that turns repeat off.
         await entity.async_set_repeat(FakeRepeatMode.ONE)
         self.assertEqual(self.commands.tidal_toggle_repeat.await_count, 2)

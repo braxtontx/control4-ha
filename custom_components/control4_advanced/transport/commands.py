@@ -659,6 +659,15 @@ class DeviceCommandClient:
         """
         return await self._tidal_queue_command(source_id, room_id, "ToggleRepeat", ())
 
+    async def tidal_toggle_shuffle(self, source_id: int, room_id: int) -> Any:
+        """Flip shuffle for one room's playing TIDAL queue, as the app's Shuffle button does.
+
+        Observed 2026-12-11: ToggleShuffle (empty args) answered with empty
+        data, then DashboardChanged with the other Shuffle button and a new
+        queue ID; the playing track continued.
+        """
+        return await self._tidal_queue_command(source_id, room_id, "ToggleShuffle", ())
+
     async def tidal_get_queue(self, source_id: int, room_id: int) -> Any:
         """Ask the TIDAL media service to resend one room's queue.
 

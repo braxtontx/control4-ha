@@ -283,7 +283,7 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                     features |= feature
         if self._grouping_ready():
             features |= MediaPlayerEntityFeature.GROUPING
-        if self._tidal_shuffle_ready():
+        if self.shuffle is not None:
             features |= MediaPlayerEntityFeature.SHUFFLE_SET
         if self.repeat is not None:
             features |= MediaPlayerEntityFeature.REPEAT_SET
@@ -396,18 +396,28 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
 
     @property
     def shuffle(self) -> bool | None:
-        """The room's choice for the next TIDAL playlist; Control4 reports no live shuffle state."""
+        """The playing TIDAL queue's shuffle, else the room's choice for the next playlist."""
+        queue = self._active_tidal_queue()
+        if queue is not None and queue.shuffle is not None:
+            return queue.shuffle
         if not self._tidal_shuffle_ready():
             return None
         return self.runtime.tidal_shuffle.get(self.device_id, False)
 
     async def async_set_shuffle(self, shuffle: bool) -> None:
-        """Remember whether TIDAL playlists started in this room begin shuffled."""
+        """Shuffle the playing TIDAL queue, and remember it for the next playlist."""
         if type(shuffle) is not bool:
             raise UnsupportedCommand("TIDAL shuffle must be true or false")
-        if not self._tidal_shuffle_ready():
+        queue = self._active_tidal_queue()
+        source = self._display_source()
+        live = queue is not None and queue.shuffle is not None and source is not None
+        if not live and not self._tidal_shuffle_ready():
             raise UnsupportedCommand("TIDAL shuffle is not advertised for this room")
-        self.runtime.tidal_shuffle[self.device_id] = shuffle
+        if self._tidal_shuffle_ready():
+            self.runtime.tidal_shuffle[self.device_id] = shuffle
+        # ToggleShuffle flips; send it only when the playing queue must change.
+        if live and shuffle != queue.shuffle:
+            await self.runtime.commands.tidal_toggle_shuffle(source.device_id, self.device_id)
         self.async_write_ha_state()
 
     @property
