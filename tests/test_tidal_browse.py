@@ -11,7 +11,7 @@ from custom_components.control4_advanced.transport.tidal_browse import (
     tidal_browse_reply,
 )
 
-PLAYLIST = "c2bde5ae-8425-4645-85fb-940765d6ce1a"
+PLAYLIST = "21234567-89ab-cdef-0123-456789abcdef"
 
 
 def reply(sequence, data, navigator_id="control4_advanced"):
@@ -42,7 +42,7 @@ class FakeCommands:
 class TidalBrowseParsingTests(unittest.TestCase):
     def test_items_keep_links_playlists_and_albums_with_valid_ids(self) -> None:
         items = tidal_browse_items({"List": {"length": 6, "item": [
-            {"title": "Playlists Created By Me", "id": "users/89112384/playlists",
+            {"title": "Playlists Created By Me", "id": "users/12345678/playlists",
              "default_action": "SelectItem", "isLink": True, "itemType": "link"},
             {"title": "Ann", "id": PLAYLIST, "itemType": "playlist", "subtitle": "TIDAL",
              "image": "http://resources.tidal.com/images/ddc3953c/640x428.jpg"},
@@ -56,7 +56,7 @@ class TidalBrowseParsingTests(unittest.TestCase):
             {"title": 2099, "id": 581748082, "itemType": "track", "artist": "Leopold Ross"},
         ]}})
         self.assertEqual(items, (
-            TidalBrowseItem("Playlists Created By Me", None, "users/89112384/playlists", "link", None),
+            TidalBrowseItem("Playlists Created By Me", None, "users/12345678/playlists", "link", None),
             TidalBrowseItem("Ann", "TIDAL", PLAYLIST, "playlist",
                             "https://resources.tidal.com/images/ddc3953c/640x428.jpg"),
             TidalBrowseItem("Beautiful World", "Big Head Todd and The Monsters", "4076350", "album", None),
@@ -102,10 +102,10 @@ class TidalBrowserTests(unittest.IsolatedAsyncioTestCase):
         await browser.on_event(reply(41, {"List": {"item": []}}, "someone-else"))
 
         items = await browser.browse(216, 10, tab="Library", depth=1,
-                                     item_type="link", item_id="users/89112384/playlists")
+                                     item_type="link", item_id="users/12345678/playlists")
         self.assertEqual([item.title for item in items], ["Ann"])
         self.assertEqual(commands.sent, [(216, 10, 41, (
-            ("id", "users/89112384/playlists"), ("itemType", "link"),
+            ("id", "users/12345678/playlists"), ("itemType", "link"),
             ("screenId", "ListScreen"), ("tabId", "Library"), ("screenDepth", "1"),
         ))])
 

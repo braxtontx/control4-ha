@@ -406,11 +406,11 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
     async def test_tidal_tabs_browse_through_the_media_service_and_play_albums(self):
         from custom_components.control4_advanced.transport.tidal_browse import TidalBrowseItem
 
-        playlist_id = "c2bde5ae-8425-4645-85fb-940765d6ce1a"
+        playlist_id = "21234567-89ab-cdef-0123-456789abcdef"
         evening = TidalPlaylist("Miki", "Evening Mix", "01234567-89ab-cdef-0123-456789abcdef")
         self.runtime.tidal_catalogs[22] = (RoomTidalCatalog(22, 1417, 1416, "Miki", (evening,)),)
         browser = SimpleNamespace(browse=AsyncMock(return_value=(
-            TidalBrowseItem("Playlists Created By Me", None, "users/89112384/playlists", "link", None),
+            TidalBrowseItem("Playlists Created By Me", None, "users/12345678/playlists", "link", None),
             TidalBrowseItem("Ann", "TIDAL", playlist_id, "playlist",
                             "https://resources.tidal.com/images/ddc3953c/640x428.jpg"),
             TidalBrowseItem("Sister Sweetly", "Big Head Todd and The Monsters", "3241699", "album", None),
@@ -442,14 +442,14 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
                          (FakeMediaType.TRACK, False, False))
         self.assertEqual((link.can_expand, link.can_play), (True, False))
         self.assertEqual(link.media_content_id,
-                         "control4_advanced:tidal:22:browse:1417:Library:1:link:users%2F89112384%2Fplaylists")
+                         "control4_advanced:tidal:22:browse:1417:Library:1:link:users%2F12345678%2Fplaylists")
         self.assertEqual((playlist.media_content_type, playlist.thumbnail),
                          (FakeMediaType.PLAYLIST, "https://resources.tidal.com/images/ddc3953c/640x428.jpg"))
         self.assertEqual((album.media_content_type, album.can_play), (FakeMediaType.ALBUM, True))
 
         await entity.async_browse_media(link.media_content_type, link.media_content_id)
         browser.browse.assert_awaited_with(1417, 22, tab="Library", depth=1,
-                                           item_type="link", item_id="users/89112384/playlists")
+                                           item_type="link", item_id="users/12345678/playlists")
 
         # Browsed albums and playlists start with the driver's programming commands.
         async def settle_tidal(_room_id):

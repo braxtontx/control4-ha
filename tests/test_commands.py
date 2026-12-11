@@ -406,7 +406,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_tidal_browse_sends_the_navigator_screen_request(self) -> None:
         sequence = self.commands.next_tidal_sequence()
         await self.commands.tidal_browse(216, 10, sequence, (
-            ("id", "users/89112384/playlists"), ("itemType", "link"),
+            ("id", "users/12345678/playlists"), ("itemType", "link"),
             ("screenId", "ListScreen"), ("tabId", "Library"), ("screenDepth", "1"),
         ))
         self.assertEqual(self.rest.sent, [("/api/v1/items/216/commands", {
@@ -414,7 +414,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             "command": "Browse",
             "tParams": {
                 "ROOMID": 10, "NAVID": "control4_advanced", "SEQ": 1, "LOCALE": "en-US",
-                "ARGS": '<args><arg name="id">users/89112384/playlists</arg>'
+                "ARGS": '<args><arg name="id">users/12345678/playlists</arg>'
                         '<arg name="itemType">link</arg><arg name="screenId">ListScreen</arg>'
                         '<arg name="tabId">Library</arg><arg name="screenDepth">1</arg></args>',
             },
@@ -444,13 +444,13 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.commands.supports_tidal_album(93))
         await self.commands.tidal_play_browsed(97, 10, "album", "3241699")
         await self.commands.tidal_play_browsed(
-            97, 10, "playlist", "c2bde5ae-8425-4645-85fb-940765d6ce1a", shuffle=True
+            97, 10, "playlist", "21234567-89ab-cdef-0123-456789abcdef", shuffle=True
         )
         self.assertEqual(self.rest.sent, [
             ("/api/v1/items/97/commands", {"command": "SelectAlbum", "params": {
                 "Album": "3241699", "Room": "10", "Shuffle": "Off"}}),
             ("/api/v1/items/97/commands", {"command": "SelectPlaylist", "params": {
-                "Playlist": "c2bde5ae-8425-4645-85fb-940765d6ce1a", "Room": "10",
+                "Playlist": "21234567-89ab-cdef-0123-456789abcdef", "Room": "10",
                 "Shuffle": "On"}}),
         ])
         self.rest.sent.clear()
