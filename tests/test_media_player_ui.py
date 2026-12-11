@@ -656,6 +656,7 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
             (attributes["control4_queue_position"], attributes["control4_queue_length"]),
             (1, 3),
         )
+        self.assertEqual(attributes["control4_queue_entry_id"], 11)
         self.assertEqual(attributes["control4_up_next"], [
             {"title": "Two", "artist": "Band", "duration": 240,
              "image": "http://resources.tidal.com/images/Two/320x320.jpg", "entry_id": 12},
@@ -745,6 +746,8 @@ class MediaPlayerUITests(unittest.IsolatedAsyncioTestCase):
         await garage._on_event(tidal_event("QueueChanged", {"NowPlayingIndex": 2}, rooms=23))
         self.assertEqual(entity.extra_state_attributes["control4_queue_position"], 2)
         self.assertEqual(garage.extra_state_attributes["control4_queue_position"], 3)
+        # These test tracks carry no idInQ.
+        self.assertIsNone(garage.extra_state_attributes["control4_queue_entry_id"])
         self.assertEqual((garage.media_duration, garage.media_position), (120, 0.0))
         self.assertEqual(garage.extra_state_attributes["control4_up_next"], [])
 

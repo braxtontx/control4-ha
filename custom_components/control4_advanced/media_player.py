@@ -234,6 +234,8 @@ class Control4RoomMediaPlayer(Control4Entity, MediaPlayerEntity):
                 attributes.update({
                     "control4_queue_position": queue.index + 1,
                     "control4_queue_length": len(queue.items),
+                    # The playing song's entry, for its track/artist radio.
+                    "control4_queue_entry_id": queue.current.entry_id,
                     "control4_up_next": [
                         {
                             "title": item.title,
